@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Pratt & Whitney TF30-P-414A afterburning turbofan — the F-14A powerplant.
+
+  Included so the repository can model the A-model (and because the TF30 is the
+  more interesting teaching case: it is markedly less responsive than the F110,
+  which is exactly what made A-model ball flying harder). The F-14B airframe in
+  this project defaults to the F110-GE-400; switch the <engine file="..."/>
+  reference in f-14b.xml to fly the TF30.
+
+    Military (dry) thrust : 12,350 lbf
+    Maximum (wet) thrust  : 20,900 lbf
+
+  Spool rates are deliberately slower than the F110 file (lower idlen2), which
+  is how JSBSim's turbine model expresses lazier throttle response.
+-->
+<turbine_engine name="TF30-P-414A">
+
+  <milthrust unit="LBS">  12350.0 </milthrust>
+  <maxthrust unit="LBS">  20900.0 </maxthrust>
+  <bypassratio>               0.91 </bypassratio>
+  <tsfc>                     0.680 </tsfc>
+  <atsfc>                    2.500 </atsfc>
+  <bleed>                    0.040 </bleed>
+  <idlen1>                  30.0   </idlen1>
+  <idlen2>                  52.0   </idlen2>
+  <maxn1>                  100.0   </maxn1>
+  <maxn2>                  100.0   </maxn2>
+  <augmented>                  1   </augmented>
+  <augmethod>                  1   </augmethod>
+  <injected>                   0   </injected>
+
+  <function name="IdleThrust">
+    <table>
+      <independentVar lookup="row">velocities/mach</independentVar>
+      <independentVar lookup="column">atmosphere/density-altitude</independentVar>
+      <tableData>
+                 -10000       0    10000    20000    30000    40000    50000
+        0.0      0.0400   0.0400   0.0460   0.0540   0.0650   0.0840   0.1170
+        0.2      0.0420   0.0420   0.0480   0.0560   0.0670   0.0860   0.1220
+        0.4      0.0440   0.0440   0.0500   0.0580   0.0700   0.0900   0.1260
+        0.6      0.0470   0.0470   0.0540   0.0630   0.0750   0.0970   0.1360
+        0.8      0.0510   0.0510   0.0580   0.0680   0.0820   0.1050   0.1470
+        1.0      0.0550   0.0550   0.0620   0.0730   0.0880   0.1130   0.1580
+      </tableData>
+    </table>
+  </function>
+
+  <function name="MilThrust">
+    <table>
+      <independentVar lookup="row">velocities/mach</independentVar>
+      <independentVar lookup="column">atmosphere/density-altitude</independentVar>
+      <tableData>
+                 -10000       0    10000    20000    30000    40000    50000
+        0.0      1.2300   1.0000   0.7500   0.5450   0.3800   0.2450   0.1500
+        0.2      1.1300   0.9200   0.6900   0.5030   0.3530   0.2290   0.1410
+        0.4      1.0900   0.8900   0.6700   0.4920   0.3480   0.2270   0.1400
+        0.6      1.1000   0.9050   0.6870   0.5080   0.3610   0.2360   0.1460
+        0.8      1.1600   0.9600   0.7360   0.5490   0.3930   0.2590   0.1600
+        1.0      1.2500   1.0400   0.8060   0.6060   0.4370   0.2890   0.1780
+        1.2      1.3400   1.1200   0.8760   0.6630   0.4810   0.3190   0.1970
+        1.4      1.4000   1.1750   0.9250   0.7050   0.5140   0.3420   0.2110
+      </tableData>
+    </table>
+  </function>
+
+  <function name="AugThrust">
+    <table>
+      <independentVar lookup="row">velocities/mach</independentVar>
+      <independentVar lookup="column">atmosphere/density-altitude</independentVar>
+      <tableData>
+                 -10000       0    10000    20000    30000    40000    50000
+        0.0      1.1800   1.0000   0.7900   0.5860   0.4140   0.2700   0.1660
+        0.2      1.1500   0.9750   0.7690   0.5710   0.4040   0.2640   0.1630
+        0.4      1.1200   0.9520   0.7520   0.5590   0.3960   0.2590   0.1600
+        0.6      1.1000   0.9370   0.7420   0.5530   0.3930   0.2570   0.1590
+        0.8      1.0850   0.9280   0.7380   0.5510   0.3930   0.2570   0.1590
+        1.0      1.0900   0.9310   0.7420   0.5560   0.3970   0.2600   0.1610
+        1.2      1.1100   0.9500   0.7600   0.5710   0.4090   0.2680   0.1660
+        1.4      1.1400   0.9780   0.7840   0.5900   0.4230   0.2770   0.1720
+        1.6      1.1800   1.0150   0.8160   0.6150   0.4420   0.2900   0.1800
+        1.8      1.2200   1.0550   0.8510   0.6430   0.4630   0.3040   0.1890
+        2.0      1.2600   1.0950   0.8880   0.6730   0.4860   0.3190   0.1980
+        2.2      1.3000   1.1350   0.9250   0.7040   0.5090   0.3350   0.2080
+      </tableData>
+    </table>
+  </function>
+
+</turbine_engine>

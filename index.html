@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>F-14B Tomcat &middot; CASE 1 Procedures Trainer</title>
+    <meta
+      name="description"
+      content="Browser-based F-14B Tomcat CASE 1 carrier recovery procedures trainer. The pattern flies itself; you run the checklist, on DCS World's own key bindings."
+    />
+    <style>
+      :root {
+        --hud-green: #3dff9a;
+        --amber: #ffb02e;
+        --red: #ff4d4d;
+        --dim: #7fa596;
+        --panel: rgba(6, 12, 14, 0.84);
+        --edge: rgba(61, 255, 154, 0.26);
+        color-scheme: dark;
+      }
+
+      * { box-sizing: border-box; }
+
+      html, body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #05080a;
+        color: #d8f5e6;
+        font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+        -webkit-font-smoothing: antialiased;
+        touch-action: none;
+      }
+
+      #app { position: fixed; inset: 0; }
+      canvas.webgl { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+      canvas.hud {
+        position: absolute; inset: 0; display: block;
+        width: 100%; height: 100%; pointer-events: none;
+      }
+
+      /* ================= boot ================= */
+      #boot {
+        position: absolute; inset: 0;
+        display: grid; place-content: center; gap: 18px;
+        background: radial-gradient(120% 90% at 50% 10%, #0d1a1f 0%, #05080a 70%);
+        z-index: 60; text-align: center; transition: opacity 500ms ease;
+      }
+      #boot.hidden { opacity: 0; pointer-events: none; }
+      #boot h1 {
+        margin: 0; font-size: clamp(20px, 4vw, 34px);
+        letter-spacing: 0.28em; font-weight: 500; color: var(--hud-green);
+      }
+      #boot .sub { font-size: 12px; letter-spacing: 0.22em; color: #6f8f82; }
+      #boot .bar {
+        width: min(440px, 74vw); height: 2px;
+        background: rgba(61, 255, 154, 0.16); overflow: hidden; margin: 6px auto 0;
+      }
+      #boot .bar > i { display: block; height: 100%; width: 0%; background: var(--hud-green); transition: width 220ms ease; }
+      #boot .status { font-size: 11px; letter-spacing: 0.14em; color: #9fd8bd; min-height: 1.4em; }
+      #boot .err {
+        max-width: min(680px, 86vw); text-align: left; font-size: 11.5px; line-height: 1.6;
+        color: var(--red); white-space: pre-wrap; border-left: 2px solid var(--red); padding-left: 12px;
+      }
+
+      .panel {
+        position: absolute;
+        background: var(--panel);
+        border: 1px solid var(--edge);
+        backdrop-filter: blur(6px);
+        font-size: 11px; line-height: 1.55; letter-spacing: 0.04em;
+        padding: 10px 12px; z-index: 20;
+      }
+
+      /* ================= phase strip ================= */
+      #phases {
+        top: 10px; left: 50%; transform: translateX(-50%);
+        display: flex; gap: 0; padding: 0; border: none; background: none;
+        backdrop-filter: none; z-index: 22;
+      }
+      #phases .ph {
+        padding: 5px 13px;
+        font-size: 10px; letter-spacing: 0.2em; color: #4d6b60;
+        border: 1px solid rgba(61, 255, 154, 0.14);
+        border-right: none;
+        background: rgba(6, 12, 14, 0.72);
+        white-space: nowrap;
+      }
+      #phases .ph:last-child { border-right: 1px solid rgba(61, 255, 154, 0.14); }
+      #phases .ph.done { color: var(--dim); }
+      #phases .ph.now {
+        color: #04120b; background: var(--hud-green); font-weight: 600;
+        border-color: var(--hud-green);
+      }
+
+      /* ================= the NOW card ================= */
+      #now {
+        left: 50%; bottom: 22px; transform: translateX(-50%);
+        width: min(640px, 92vw);
+        padding: 0; overflow: hidden;
+        z-index: 30;
+        border-color: rgba(61, 255, 154, 0.45);
+        box-shadow: 0 0 0 1px rgba(0,0,0,0.5), 0 12px 40px rgba(0,0,0,0.55);
+      }
+      #now .head {
+        display: flex; align-items: stretch; gap: 0;
+        border-bottom: 1px solid rgba(61, 255, 154, 0.18);
+      }
+      #now .cap {
+        display: grid; place-content: center;
+        min-width: 118px; padding: 14px 16px;
+        font-size: 17px; letter-spacing: 0.06em; font-weight: 600;
+        color: #04120b; background: var(--hud-green);
+        text-align: center; line-height: 1.25;
+      }
+      #now.info .cap { background: rgba(61,255,154,0.12); color: var(--hud-green); font-size: 12px; letter-spacing: 0.18em; }
+      #now .headtext { padding: 11px 14px; flex: 1; min-width: 0; }
+      #now .label { font-size: 9.5px; letter-spacing: 0.28em; color: var(--amber); }
+      #now .title { font-size: 19px; letter-spacing: 0.12em; color: #eafff4; margin-top: 2px; }
+      #now .keyhint { font-size: 10px; color: var(--dim); margin-top: 2px; }
+      #now .nodcs {
+        display: inline-block; margin-top: 3px; padding: 1px 6px;
+        font-size: 9px; letter-spacing: 0.14em;
+        color: var(--amber); border: 1px solid rgba(255,176,46,0.45);
+      }
+      #now.optional .cap { background: rgba(255,176,46,0.16); color: var(--amber); }
+      #now.optional .label { color: var(--amber); }
+      #now .body { padding: 10px 14px 12px; }
+      #now .cue { font-size: 12.5px; line-height: 1.6; color: #cfe9dd; }
+      #now .radio {
+        margin-top: 7px; padding: 6px 10px;
+        border-left: 2px solid var(--amber); color: #ffe6a8;
+        font-size: 12px; letter-spacing: 0.06em;
+      }
+      #now .why { margin-top: 7px; font-size: 10.5px; color: #6f9184; line-height: 1.55; }
+      #now .next {
+        border-top: 1px solid rgba(61, 255, 154, 0.14);
+        padding: 7px 14px; font-size: 10.5px; color: var(--dim);
+        display: flex; gap: 9px; align-items: center;
+      }
+      #now .next b { color: #9fd8bd; font-weight: 500; letter-spacing: 0.1em; }
+      #now .next .k {
+        color: var(--hud-green); border: 1px solid rgba(61,255,154,0.35);
+        padding: 1px 6px; font-size: 10px;
+      }
+
+      /* holding: the world has stopped and it is waiting for you */
+      #now.holding { border-color: var(--amber); }
+      #now.holding .cap { background: var(--amber); color: #17110a; animation: pulse 1.05s ease-in-out infinite; }
+      #now.holding .label { color: var(--amber); }
+      @keyframes pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.45 } }
+
+      #holdbar {
+        left: 50%; top: 46px; transform: translateX(-50%);
+        border-color: rgba(255, 176, 46, 0.5); color: var(--amber);
+        font-size: 10.5px; letter-spacing: 0.24em; display: none; z-index: 24;
+      }
+      #holdbar.show { display: block; }
+
+      /* ================= checklist ================= */
+      /*
+       * Bounded, so a long leg's checklist cannot grow down the screen into the
+       * key list below it. The downwind has six items plus a brief, which at a
+       * desktop font size is taller than the gap between them on a 13-inch
+       * laptop — and taller still on a tablet.
+       */
+      #checklist {
+        left: 12px; top: 46px; width: 234px;
+        max-height: calc(100vh - 250px); overflow: hidden;
+      }
+
+      #checklist h2 {
+        margin: 0 0 7px; font-size: 9.5px; letter-spacing: 0.24em;
+        color: var(--amber); font-weight: 600;
+      }
+      #checklist .brief { color: #7fa596; font-size: 10.5px; line-height: 1.5; margin-bottom: 8px; }
+      #checklist ul { list-style: none; margin: 0; padding: 0; }
+      #checklist li {
+        display: flex; align-items: baseline; gap: 7px;
+        padding: 2.5px 0; color: #7fa596; font-size: 11px;
+      }
+      #checklist li .tick { width: 12px; color: #3a5d51; }
+      #checklist li .k {
+        margin-left: auto; font-size: 9.5px; color: #4d6b60;
+        border: 1px solid rgba(61,255,154,0.16); padding: 0 4px; white-space: nowrap;
+      }
+      #checklist li.now { color: #eafff4; }
+      #checklist li.now .tick { color: var(--amber); }
+      #checklist li.now .k { color: var(--hud-green); border-color: rgba(61,255,154,0.4); }
+      #checklist li.done { color: #4d6b60; }
+      #checklist li.done .tick { color: var(--hud-green); }
+      #checklist li.late .tick { color: var(--amber); }
+      #checklist li.optional { font-style: italic; }
+      #checklist li .k.nodcs { color: var(--amber); border-color: rgba(255,176,46,0.4); }
+
+      /* ================= flight strip ================= */
+      #strip { right: 12px; top: 46px; width: 176px; }
+      #strip h2 {
+        margin: 0 0 7px; font-size: 9.5px; letter-spacing: 0.24em;
+        color: var(--amber); font-weight: 600;
+      }
+      #strip dl { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; margin: 0; }
+      #strip dt { color: #6f9184; font-size: 10.5px; }
+      #strip dd { margin: 0; color: #cfe9dd; font-size: 11px; text-align: right; }
+      #strip dd.warn { color: var(--amber); }
+
+      /* ================= debrief ================= */
+      #debrief {
+        left: 50%; top: 50%; transform: translate(-50%, -50%);
+        width: min(560px, 92vw); display: none; z-index: 40;
+        border-color: rgba(61, 255, 154, 0.5);
+      }
+      #debrief.show { display: block; }
+      #debrief .grade { font-size: 27px; letter-spacing: 0.16em; color: var(--hud-green); }
+      #debrief .pct { font-size: 13px; color: var(--amber); letter-spacing: 0.14em; margin-top: 3px; }
+      #debrief dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 12px 0 0; }
+      #debrief dt { color: #7fa596; font-size: 11px; }
+      #debrief dd { margin: 0; color: #cfe9dd; font-size: 11px; text-align: right; }
+      #debrief .list { margin-top: 10px; font-size: 11px; color: var(--amber); line-height: 1.6; }
+      #debrief .again {
+        margin-top: 13px; padding-top: 10px;
+        border-top: 1px solid rgba(61,255,154,0.16);
+        font-size: 11px; color: #9fd8bd; letter-spacing: 0.1em;
+      }
+
+      /* ================= key list ================= */
+      #keyhelp { left: 12px; bottom: 12px; max-width: 262px; z-index: 21; }
+      #keyhelp h2 {
+        margin: 0 0 6px; font-size: 9.5px; letter-spacing: 0.2em;
+        color: var(--amber); font-weight: 600; cursor: pointer;
+        pointer-events: auto; user-select: none;
+      }
+      #keyhelp dl { display: grid; grid-template-columns: 96px 1fr; gap: 1px 8px; margin: 0; }
+      #keyhelp dt { color: var(--hud-green); font-size: 10.5px; }
+      #keyhelp dd { margin: 0; color: #93b7a9; font-size: 10.5px; }
+      #keyhelp .note { margin-top: 7px; font-size: 10px; color: #5f8577; line-height: 1.5; }
+      #keyhelp.collapsed dl, #keyhelp.collapsed .note { display: none; }
+
+      /* ================= touch controls ================= */
+      /*
+       * Hidden entirely unless the device needs them. A laptop with a
+       * touchscreen gets them too — they fold away and the keyboard is
+       * untouched — but a desktop never sees a pixel of this.
+       */
+      #touch { display: none; }
+      #touch.show { display: block; }
+
+      #touchdo {
+        position: fixed; left: 50%; transform: translateX(-50%);
+        bottom: calc(12px + env(safe-area-inset-bottom));
+        z-index: 34;
+        /* Leaves 100 px each side for the CONTROLS handle. `78vw` looked fine
+           on a 844 px phone and ran straight under the handle on a 667 px one,
+           which is every older handset in landscape. */
+        z-index: 34; width: min(520px, calc(100vw - 200px));
+        display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto;
+        gap: 0 10px; align-items: center;
+        padding: 9px 14px;
+        font-family: inherit; text-align: left; cursor: pointer;
+        color: #04120b; background: var(--hud-green);
+        border: none; border-radius: 3px;
+        box-shadow: 0 6px 26px rgba(0,0,0,0.55);
+        -webkit-tap-highlight-color: transparent;
+        touch-action: none; user-select: none;
+      }
+      #touchdo .lbl {
+        grid-column: 1; font-size: 9px; letter-spacing: 0.26em; opacity: 0.72;
+      }
+      #touchdo .ttl {
+        grid-column: 1; font-size: 17px; letter-spacing: 0.1em; font-weight: 600;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      #touchdo .key {
+        grid-column: 2; grid-row: 1 / span 2;
+        font-size: 11px; letter-spacing: 0.06em;
+        padding: 5px 9px; border: 1px solid rgba(0,0,0,0.32); border-radius: 2px;
+        background: rgba(0,0,0,0.10); white-space: nowrap;
+      }
+      #touchdo.down { filter: brightness(0.86); }
+      #touchdo.holding { animation: pulse 1.05s ease-in-out infinite; }
+      #touchdo.idle {
+        background: rgba(6,12,14,0.84); color: var(--dim);
+        border: 1px solid var(--edge);
+      }
+      #touchdo.idle .key { border-color: rgba(127,165,150,0.3); }
+
+      #touchtoggle {
+        position: fixed; right: calc(10px + env(safe-area-inset-right));
+        bottom: calc(12px + env(safe-area-inset-bottom));
+        z-index: 34; padding: 10px 12px;
+        font-family: inherit; font-size: 9px; letter-spacing: 0.2em;
+        color: var(--hud-green); background: var(--panel);
+        border: 1px solid var(--edge); border-radius: 3px; cursor: pointer;
+        -webkit-tap-highlight-color: transparent; touch-action: none;
+      }
+      #touchtoggle.on { color: #04120b; background: var(--hud-green); }
+
+      /* The drawer folds away, because the point of the trainer is watching
+         the aeroplane and this covers a third of a phone. */
+      #touchdrawer {
+        position: fixed; z-index: 33; display: none;
+        left: 0; right: 0; bottom: calc(74px + env(safe-area-inset-bottom));
+        padding: 8px calc(8px + env(safe-area-inset-left)) 8px calc(8px + env(safe-area-inset-right));
+        background: linear-gradient(to top, rgba(4,8,10,0.94), rgba(4,8,10,0.72));
+        border-top: 1px solid var(--edge);
+      }
+      #touch.open #touchdrawer { display: block; }
+
+      /* Fourteen controls in two rows of seven, which is what fits across a
+         phone in landscape with each one still big enough to hit. */
+      #touchpad {
+        display: grid; gap: 6px;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+      }
+      #touchviews {
+        display: grid; gap: 6px; margin-bottom: 6px;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        max-width: 560px;
+      }
+
+      .kbtn, .vbtn {
+        font-family: inherit; cursor: pointer;
+        color: #cfe9dd; background: var(--panel);
+        border: 1px solid var(--edge); border-radius: 3px;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: none; user-select: none;
+        /* 44 px is the smallest thing a finger reliably hits. Everything here
+           is at least that tall. */
+        min-height: 46px; padding: 4px 2px;
+        display: grid; place-content: center; gap: 2px; text-align: center;
+      }
+      .kbtn .t { font-size: 8.5px; letter-spacing: 0.06em; line-height: 1.2; }
+      .kbtn .k {
+        font-size: 8px; color: var(--hud-green); letter-spacing: 0;
+        opacity: 0.85; white-space: nowrap;
+      }
+      .kbtn.nodcs .k { color: var(--amber); }
+      .kbtn.down, .vbtn.down { background: var(--hud-green); color: #04120b; }
+      .kbtn.down .k { color: #04120b; }
+      .kbtn.held { border-color: rgba(255,176,46,0.45); }
+      .vbtn { min-height: 34px; font-size: 9px; letter-spacing: 0.08em; }
+
+      /* With the drawer up there is no room for the reference panels, and
+         nobody reads a checklist while reaching for a switch. */
+      body.padopen #checklist,
+      body.padopen #strip,
+      body.padopen #now { display: none; }
+
+      /*
+       * Wherever there are on-screen controls, the big card gets out of the
+       * thumb zone — the primary button already says what to do now, so the
+       * card is reference rather than the main event.
+       *
+       * Keyed on the class rather than on a width query, because a tablet is
+       * wide enough to miss the query and still has the buttons: at 1194 px the
+       * card sat at the bottom of the screen directly underneath them.
+       */
+      body.touch #now {
+        bottom: auto; top: calc(54px + env(safe-area-inset-top));
+      }
+      body.touch #now .why, body.touch #now .next { display: none; }
+
+      /*
+       * The on-screen pad replaces the key list, and replaces it properly:
+       * every button on it carries the DCS binding it stands for, so nothing is
+       * lost by hiding the list. Without this the desktop key list sat at the
+       * bottom left of a tablet with the primary button drawn across it.
+       */
+      body.touch #keyhelp { display: none; }
+
+      /*
+       * The compact panel sizes apply wherever there are on-screen controls,
+       * not only on a small screen. An iPad mini is 1024 x 768 — past both the
+       * width and the height breakpoints, so it kept the desktop panel widths —
+       * and the card, pushed to the top by the rule above, landed on top of a
+       * 234 px checklist. A device with buttons on the glass needs the panels
+       * out of the way at any size.
+       */
+      body.touch #checklist { max-width: 190px; font-size: 10px; padding: 8px 10px; }
+      body.touch #checklist li { font-size: 10px; }
+      body.touch #strip { font-size: 10px; padding: 8px 10px; }
+      body.touch #strip dt, body.touch #strip dd { font-size: 9.5px; }
+      /*
+       * The card is much smaller wherever there are on-screen controls, because
+       * the primary button has taken over its job. The button already shows the
+       * label, the step and the key at a size you can read at a glance — so
+       * what the card is still FOR is the one thing the button has no room
+       * for: the sentence explaining why this step is here and when it is due.
+       *
+       * So the heading shrinks to a caption and the cue stays legible, rather
+       * than the whole thing being scaled down uniformly.
+       */
+      body.touch #now { width: min(400px, calc(100vw - 440px)); left: 50%; }
+      body.touch #now .cap { min-width: 0; padding: 7px 9px; font-size: 11.5px; }
+      body.touch #now .headtext { padding: 6px 10px; }
+      body.touch #now .label { font-size: 7.5px; letter-spacing: 0.22em; }
+      body.touch #now .title { font-size: 12.5px; letter-spacing: 0.08em; margin-top: 1px; }
+      body.touch #now .keyhint { display: none; }
+      body.touch #now .nodcs { font-size: 7.5px; padding: 0 4px; margin-top: 2px; }
+      body.touch #now .body { padding: 6px 10px 7px; }
+      body.touch #now .cue { font-size: 10px; line-height: 1.5; }
+      body.touch #now .radio { font-size: 10px; margin-top: 5px; padding: 4px 8px; }
+
+      body.touch #credits { display: none; }
+      /*
+       * The hold bar is redundant here and was peeking out from behind the
+       * card. With on-screen controls the same fact is stated twice already —
+       * the card turns amber and pulses, and the primary button reads WAITING
+       * FOR YOU — so a third copy is just something to collide with.
+       */
+      body.touch #holdbar { display: none; }
+
+
+
+
+      /* ================= small screens ================= */
+      /*
+       * Every panel in this file was positioned for a desktop window: pinned to
+       * a corner, sized in pixels, and free to be 260 px wide because there were
+       * 1400 to go round. On a phone in landscape there are 740, and four of
+       * them overlap the aeroplane and each other.
+       */
+      /*
+       * WIDTH OR HEIGHT, and the height is the one that matters.
+       *
+       * Keyed on `max-width: 900px` alone this missed every large phone. An
+       * iPhone 15 Pro Max in landscape is 932 x 430 and a Galaxy S24 Ultra is
+       * 915 x 412 — both sail past a 900 px width query while having barely
+       * four hundred pixels of height for panels laid out on the assumption of
+       * nine hundred. The result is the desktop layout on a phone: the key list
+       * back on screen, and everything overlapping everything.
+       *
+       * A phone in landscape is short before it is narrow. 560 px of height
+       * catches every one of them and no tablet — an iPad mini is 768.
+       *
+       * Not keyed on `pointer: coarse`, which stripped the key list off a
+       * 15-inch touchscreen laptop that has both a keyboard and room for it.
+       */
+      @media (max-width: 900px), (max-height: 560px) {
+        #keyhelp { display: none; }
+        #checklist { max-width: 190px; font-size: 10px; padding: 8px 10px; }
+        #checklist li { font-size: 10px; }
+        #strip { font-size: 10px; padding: 8px 10px; }
+        #strip dt, #strip dd { font-size: 9.5px; }
+        #phases { font-size: 8.5px; padding: 5px 8px; gap: 4px; }
+        #now {
+          /* The side panels take about 200 px on the left and 190 on the
+             right, so that is what the card has to stay clear of — not the
+             single panel width the first version subtracted. */
+          width: min(440px, calc(100vw - 410px));
+          left: 50%;
+        }
+        /* Clear of the phase strip, which ends at 48 px. Everything was tucked
+           under it by two pixels — invisible in a screenshot and exactly the
+           kind of thing that turns into a clipped word on a real handset. */
+        #checklist, #strip, #now { top: 54px; }
+        #now .why, #now .next { display: none; }
+        #now .cue { font-size: 11px; }
+        #now .title { font-size: 15px; }
+        #now .cap { min-width: 84px; padding: 9px 10px; font-size: 13px; }
+        #credits { display: none; }
+      }
+
+      /*
+       * Portrait. A carrier approach is a horizon problem — you are judging a
+       * three and a half degree glide slope against a deck — and in portrait
+       * there is no horizon worth looking at and nowhere to put the controls.
+       * So: ask for the phone to be turned, rather than shipping a broken view.
+       */
+      #rotate {
+        position: fixed; inset: 0; z-index: 60; display: none;
+        place-content: center; text-align: center;
+        background: #05080a; color: var(--hud-green);
+        font-size: 12px; letter-spacing: 0.2em; line-height: 2.2;
+        padding: 24px;
+      }
+      #rotate b { display: block; font-size: 34px; margin-bottom: 10px; }
+      /*
+       * Phones only. A tablet in portrait is 834 px wide and perfectly usable;
+       * being told to rotate it would be nonsense. A phone in portrait is under
+       * 560, which is where the horizon runs out.
+       */
+      @media (orientation: portrait) and (pointer: coarse) and (max-width: 560px) {
+        #rotate { display: grid; }
+      }
+
+      /*
+       * Shorter still. Below about 430 px of height there is not room for the
+       * panels at the sizes above either, so everything takes another step
+       * down — a phone in landscape is mostly sky and deck, and the panels are
+       * reference material around the edges of it.
+       */
+      @media (max-height: 440px) {
+        #checklist { max-width: 168px; padding: 6px 8px; }
+        #checklist h2 { font-size: 8.5px; margin-bottom: 4px; }
+        #checklist .brief { display: none; }
+        #checklist li { font-size: 9px; padding: 1.5px 0; }
+        #strip { padding: 6px 8px; }
+        #strip h2 { font-size: 8.5px; margin-bottom: 4px; }
+        #strip dt, #strip dd { font-size: 9px; }
+        #phases { font-size: 7.5px; }
+        #phases .ph { padding: 3px 7px; }
+        #now .cap { min-width: 70px; padding: 6px 8px; font-size: 11px; }
+        #now .title { font-size: 13px; }
+        #now .label { font-size: 8px; }
+        #now .keyhint, #now .cue { font-size: 9.5px; }
+        #now .body { padding: 6px 10px 8px; }
+        #checklist, #strip, #now { top: 44px; }
+        #touchdo { padding: 6px 12px; }
+        #touchdo .ttl { font-size: 14px; }
+        .kbtn { min-height: 40px; }
+
+      }
+
+      /* ================= misc ================= */
+      #toast {
+        left: 50%; top: 50%; transform: translate(-50%, -140px);
+        border: none; background: none; backdrop-filter: none;
+        font-size: 15px; letter-spacing: 0.2em; color: var(--hud-green);
+        text-shadow: 0 0 16px rgba(0,0,0,0.9); display: none; z-index: 26;
+        pointer-events: none;
+      }
+      #toast.show { display: block; }
+      #toast.warn { color: var(--amber); font-size: 12.5px; letter-spacing: 0.08em; }
+
+      #credits {
+        right: 12px; bottom: 12px; font-size: 9.5px; letter-spacing: 0.06em;
+        color: #6f8f82; border-color: rgba(61, 255, 154, 0.14);
+        display: none; max-width: 40vw; text-align: right;
+      }
+      #credits.show { display: block; }
+    </style>
+  </head>
+
+  <body>
+    <div id="app">
+      <div id="boot">
+        <h1>F-14B TOMCAT</h1>
+        <div class="sub">CASE 1 PROCEDURES TRAINER</div>
+        <div class="bar"><i id="bootbar"></i></div>
+        <div class="status" id="bootstatus">initialising&hellip;</div>
+        <div class="err" id="booterr" hidden></div>
+      </div>
+
+      <div id="phases" class="panel"></div>
+      <div class="panel" id="holdbar">HOLDING &mdash; WAITING FOR YOU</div>
+
+      <div class="panel" id="checklist">
+        <h2 id="cl-leg">PATTERN</h2>
+        <div class="brief" id="cl-brief"></div>
+        <ul id="cl-items"></ul>
+      </div>
+
+      <div class="panel" id="strip">
+        <h2>THE JET</h2>
+        <dl id="strip-items"></dl>
+      </div>
+
+      <div class="panel" id="now">
+        <div class="head">
+          <div class="cap" id="now-cap">&mdash;</div>
+          <div class="headtext">
+            <div class="label" id="now-label">DO THIS NOW</div>
+            <div class="title" id="now-title">&mdash;</div>
+            <div class="keyhint" id="now-keyhint"></div>
+            <div class="nodcs" id="now-nodcs" hidden>NOT BOUND IN DCS — MAP IT YOURSELF</div>
+          </div>
+        </div>
+        <div class="body">
+          <div class="cue" id="now-cue"></div>
+          <div class="radio" id="now-radio" hidden></div>
+          <div class="why" id="now-why"></div>
+        </div>
+        <div class="next" id="now-next"></div>
+      </div>
+
+      <div class="panel" id="debrief">
+        <div class="grade" id="db-grade"></div>
+        <div class="pct" id="db-pct"></div>
+        <dl id="db-items"></dl>
+        <div class="list" id="db-list"></div>
+        <div class="again">R &mdash; fly it again from the initial &nbsp;&middot;&nbsp; C &mdash; start in the groove</div>
+      </div>
+
+      <div class="panel" id="keyhelp">
+        <h2 id="keyhelptoggle">DCS KEY BINDINGS &nbsp;[F1 or /]</h2>
+        <dl>
+          <dt>G</dt><dd>gear toggle</dd>
+          <dt>LShift + G</dt><dd>gear down</dd>
+          <dt>LCtrl + G</dt><dd>gear up</dd>
+          <dt>F</dt><dd>flaps toggle</dd>
+          <dt>LShift + F</dt><dd>flaps down</dd>
+          <dt>LCtrl + F</dt><dd>flaps up</dd>
+          <dt>B</dt><dd>airbrake toggle</dd>
+          <dt>LShift + B</dt><dd>boards out</dd>
+          <dt>LCtrl + B</dt><dd>boards in</dd>
+          <dt>LCtrl + H</dt><dd>arresting hook</dd>
+          <dt>Page Up/Down</dt><dd>throttle (hold)</dd>
+          <dt>W</dt><dd>wheel brakes (hold)</dd>
+          <dt>\</dt><dd>comms menu (ball call)</dd>
+          <dt>D *</dt><dd>DLC select</dd>
+          <dt>A *</dt><dd>auto throttle</dd>
+          <dt>S *</dt><dd>SAS</dd>
+          <dt>1 &hellip; 6</dt><dd>camera views</dd>
+          <dt>Mouse drag</dt><dd>move the view &mdash; any of the six</dd>
+          <dt>Mouse wheel</dt><dd>range, or zoom in the fixed views</dd>
+          <dt>Num 8 / Num 2</dt><dd>raise / lower seat</dd>
+          <dt>Num 5</dt><dd>recentre this view</dd>
+          <dt>R / C</dt><dd>restart / groove</dd>
+          <dt>P</dt><dd>pause</dd>
+          <dt>F1 or /</dt><dd>this list</dd>
+        </dl>
+        <div class="note">
+          These are DCS World's own defaults, so the muscle memory transfers.
+          Note that the hook is <b>LCtrl + H</b> &mdash; plain H does nothing,
+          in DCS or here.
+        </div>
+      </div>
+
+      <div class="panel" id="toast"></div>
+
+      <!-- Attribution for third-party assets. The bundled F-14 model is
+           Creative Commons, which obliges us to credit the author wherever the
+           work is shown. Do not remove this while using it. -->
+      <div class="panel" id="credits"></div>
+
+      <div id="rotate">
+        <div>
+          <b>&#8635;</b>
+          TURN YOUR PHONE SIDEWAYS
+          <div style="font-size:10px;letter-spacing:0.1em;color:#6f8f82;margin-top:14px;line-height:1.7">
+            A carrier approach is a horizon problem.<br>
+            There is not one worth looking at in portrait.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

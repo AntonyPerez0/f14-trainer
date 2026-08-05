@@ -1,0 +1,717 @@
+# F-14B Tomcat — CASE 1 Procedures Trainer
+
+**The aeroplane flies the pattern. You run the checklist.**
+
+A browser trainer for the one thing that gets new carrier pilots into trouble
+long before their ball flying does: knowing what to do, and when. The Tomcat
+flies a correct CASE 1 recovery on rails — initial, break, downwind, the 180,
+the 90, the groove, the trap — and your job is the procedure. Boards. Power.
+Gear. Flaps. Hook. DLC. Call the ball. Every key is **DCS World's own default
+binding**, so the muscle memory transfers.
+
+The pattern is **NAVAIR 01-F14AAP-1 figure 8-3**, item by item, and `npm test`
+checks it against the chart's own numbers.
+
+```
+npm install
+npm run dev          # http://localhost:5173
+```
+
+---
+
+## Why it does not let you fly
+
+Because learning to fly a Tomcat around the boat and learning the CASE 1 flow
+are two different skills, and trying to acquire them at once means failing at
+both. You spend the entire downwind fighting the aeroplane and never once think
+about the gear; you arrive at the ramp having done nothing right and learn
+nothing about why.
+
+So the flying is taken away. The path is commanded, the ball stays centred, and
+every ounce of attention is available for the flow. When you are late on a step
+the world eases to a stop and waits for you — because a trainer that lands you
+with the gear up has taught you that the gear does not matter.
+
+The catch is that a self-flying aeroplane can fly *badly* forever without
+anybody noticing, which is what most of `npm test` exists to prevent.
+
+---
+
+## What you actually do
+
+Every item on the chart. Fourteen of them hold the pattern until you do them,
+four are checks you only have to notice, and one — the auto throttle — the
+chart marks "if desired", so the trainer offers it and never insists.
+
+| Leg | Do this | Key |
+| --- | --- | --- |
+| Inbound | Find the ship — wings programming forward from 68° | — |
+| Inbound | **Hook down** | `LCtrl + H` |
+| Inbound | **SAS on** | `S` * |
+| The break | Speedbrake out, level turn at 800 | `LShift + B` |
+| The break | Throttles to idle | `Page Down` (hold) |
+| Downwind | Speedbrake in | `LCtrl + B` |
+| Downwind | Wing sweep — check 20° | — |
+| Downwind | Gear down, below 280 | `LShift + G` |
+| Downwind | Slats and flaps down, below 225 | `LShift + F` |
+| Downwind | **DLC selected** | `D` * |
+| Downwind | Power for on speed, 15 units | `Page Up` (hold) |
+| Downwind | Auto throttle — *if desired* | `A` * |
+| Downwind | Landing checklist | — |
+| Downwind | Cross check — gross weight, airspeed, AoA | — |
+| The 180 | Fly the turn. The 90 at 450–500, glide slope at 3/4 mile | — |
+| The groove | Call the ball | `\` |
+| Touchdown | Full power | `Page Up` (hold) |
+| Rollout | Throttles idle | `Page Down` (hold) |
+| Rollout | Hook up | `LCtrl + H` |
+| Rollout | Flaps up | `LCtrl + F` |
+
+**\*** DCS ships DLC, the approach power compensator and the SAS switches
+**unbound** — they live on the HOTAS. They are here because NAVAIR puts them in
+the pattern, and leaving DLC out of a Tomcat approach would be teaching it
+wrong. The card says so at the moment you press one: these three keystrokes
+will not work in DCS until you map them yourself.
+
+The card at the bottom of the screen always shows the key, what it does and why
+it matters. The line under it shows what is coming next, reaching into the next
+leg once the current one is clear — the useful moment to learn that the gear
+comes down on the downwind is while you are still in the break.
+
+### The hook is `LCtrl + H`
+
+Every other simulator puts the tailhook on plain `H`. DCS does not, and this
+trainer does not either, because teaching a keystroke that does nothing in the
+simulator you are training for is the one unforgivable bug in a thing like
+this. Press plain `H` and you get told what the command actually is.
+
+### Everything else
+
+| Key | Action |
+| --- | --- |
+| `1` … `6` | Cockpit, chase, orbit, LSO platform, PLAT, tower |
+| Mouse drag | Move the view — works in **all six** |
+| Mouse wheel | Range in chase and orbit, zoom in the fixed views |
+| `Num 8` / `Num 2` | Raise / lower the seat |
+| `Num 5` | Recentre the view you are in |
+| `R` | Fly it again from the initial |
+| `C` | Start in the groove — drill the last twenty seconds |
+| `P` | Pause |
+| `F1` or `/` | Show or hide the key list |
+
+Mouse look is the only thing the mouse does. There is no clickable cockpit,
+deliberately: it would teach a way of operating the aeroplane that does not
+exist in DCS.
+
+**Every view moves.** It used to be two of the six — in the other four the drag
+handler ran, did nothing, and said nothing about why, so the chase view read as
+broken rather than as fixed. All six are draggable and zoomable now, and each
+remembers where you left it, because looking over your shoulder in the cockpit
+should not silently swing the tower camera off the ship.
+
+The six split into two kinds and that is the only difference between them.
+**Chase and orbit are positional** — dragging swings the camera around the
+aeroplane, the wheel moves it closer or further away. Chase orbits in the jet's
+*heading* frame, so it stays astern through the break without ever rolling with
+it; orbit is the same camera with the heading taken out, so it stays put in the
+world and the jet flies past. **Cockpit, LSO, PLAT and tower are angular** — the
+camera is somewhere fixed, so dragging turns your head or the camera mount and
+the wheel is a zoom lens. Nobody picks up the LSO and carries him somewhere
+else. Their offset is applied *after* the automatic aim, so dragging twenty
+degrees off the jet keeps you twenty degrees off it as it moves instead of the
+tracker hauling the view back every frame.
+
+### The HUD is on the glass
+
+A head-up display is a small piece of glass. The symbology on it is collimated —
+focused at infinity so it overlays the world without your eyes refocusing — and
+the price of that is a field of view set by the optics: **17.8° tall by 20.3°
+across**, and depressed 0.8° below the nose, measured off the combiner in the
+model rather than picked to look right. Everything the HUD wants to tell you has to fit inside that, which is why
+real HUD symbology is so spare.
+
+It is a **plate, not a porthole**. The first version clipped to a circle, which
+was wrong twice over: it left the widest part of the glass — the top and bottom
+corners, where a HUD puts its heading scale and its airspeed — unused, and it
+trimmed the symbology on a curve no real frame has. That the 20.3° horizontal
+field lands within a rounding error of the AN/AVG-8's quoted 20° is two numbers
+agreeing from opposite directions, which is a better sign than either alone.
+
+The axis is **depressed**, because a HUD is not aimed straight down the nose —
+everything it is used for is below the nose, and a glass centred on the
+waterline wastes its top half on empty sky. Even so, the on-speed flight path
+marker does not fit: the Tomcat carries 7.8° of pitch on a 3.5° flight path, so
+the marker sits eleven degrees below the nose, off the bottom of any 17.8°
+combiner however it is aimed. That is a real property of the aeroplane and the
+reason an F-14 approach is flown on the indexer and the ball rather than on the
+HUD. The display's job is not to lie about it, so a caged marker is drawn
+**dashed** — a marker silently parked against the frame still reads as "this is
+where you are going", which is the one thing it has stopped telling you.
+
+Drawn edge to edge instead, the same symbology is a game overlay: airspeed out
+by your left knee, a pitch ladder spanning ninety degrees of sky, and no
+practice at all of the one skill the display exists to build.
+
+Two things fall out of doing it properly. **It moves when you look around** —
+the combiner is bolted to the aeroplane, so turning your head slides the
+symbology across the windscreen and eventually off it. Look over your shoulder
+at the boat in the break and the HUD is simply not there. **It scales when you
+zoom**, because angular size is angular size.
+
+What is *not* on the glass is as considered as what is. The AoA indexer is a
+separate three-lamp unit on the canopy bow, up and left of the combiner, so it
+is drawn there and tracks the glass rather than sitting at a fixed screen
+position. The engineering readouts and the ball repeater are trainer aids and
+live at the edges of the screen where a kneeboard and the lens would be.
+
+### Why parts of the aeroplane used to vanish
+
+Two separate causes, and both of them only showed up when you turned your head,
+which is what made them hard to see.
+
+**Only the hull is made see-through.** A camera inside a double-sided model is
+inside an opaque shell — the pilot sees the inner face of the fuselage instead
+of the world — so every material on the airframe was forced single-sided. Too
+broad: this model's cockpit is its own 5,098-triangle mesh, deliberately
+authored double-sided because it is a single layer of surfaces rather than a
+solid, and single-siding it deleted every triangle facing away from the pilot.
+Sitting still you never notice, because the surfaces you are looking at are the
+ones facing you.
+
+The discriminator is **size**, not material name or mesh order, and not whether
+the camera is inside it — the camera is inside the fuselage too. The hull is the
+part that spans the whole aeroplane; a cockpit tub, a canopy and a refuelling
+probe are local, and none of them is something you need to see through. On this
+model that separates one 100%-sized mesh from six others at 42% and below.
+
+**The near plane is a plane.** It slices geometry the instant you turn toward
+it, so structure a foot from your shoulder sits comfortably beyond a 0.28 m near
+plane while you look ahead and inside it the moment you look at it. Each view
+now sets its own: 0.1 m in the cockpit, where things are within arm's reach, and
+0.5 to 1 m outside, where nothing is — which buys back more depth precision than
+the cockpit spends.
+
+### On a phone
+
+The trainer is keyboard-driven on purpose — every command is a DCS World
+default binding so the muscle memory transfers. A phone has no keyboard, which
+meant that on a phone it flew a perfect pattern, told you to lower the gear, and
+gave you no way to do it.
+
+The fix is not a virtual keyboard, and not a joystick. The trainer already knows
+exactly what it wants next — that is its entire subject — so **the primary
+control is one large button showing the step you are being asked for**, and
+pressing it does that step. Behind a `CONTROLS` handle sits a pad of the
+aircraft commands for working ahead or undoing something.
+
+**Every button carries its DCS key.** That is what keeps this a procedures
+trainer rather than a game. You cannot build keyboard muscle memory on a
+touchscreen, but you can learn the flow, the order, and what each item is
+*called* — and arriving at DCS knowing the gear is `LShift + G` is most of the
+value. `npm test` checks that every on-screen button names a real binding, that
+the hold-to-act ones are the same ones the keyboard treats as held, and that
+every command the checklist will ever ask for is reachable.
+
+Three other things had to change:
+
+**Quality tiers.** The scene was built for a desktop GPU: a 240×240 wave tile is
+115,000 triangles evaluating six sine waves per vertex per frame, and a modern
+handset reports a pixel ratio of 3, so "native" resolution asks for nine times
+the pixels of a 1× display. A phone now gets a 96² tile (**84% fewer
+triangles**, since the cost is the square of that number), a 1.5 pixel-ratio
+ceiling (**25% of the pixels**), and no shadow pass. `util/device.js` decides
+from pointer type, screen size, cores and memory — never from the user agent
+string, which gets a touchscreen laptop wrong in one direction and a tablet with
+a keyboard wrong in the other.
+
+**Less on the glass.** On a device with on-screen controls, most of the
+screen-space HUD overlay is a second copy of something a DOM panel already says,
+competing for a screen with a third of the room. The pattern cue was the *third*
+statement of the current step — the phase strip, the card and the primary button
+all carry it — and it was drawn straight across the phase strip. The engineering
+readouts and the configuration flags are the jet strip, which is laid out to fit
+where the canvas is not: they ran under the primary button and the CONTROLS
+handle. What survives on a phone is what is not duplicated — the combiner, the
+AoA indexer and the ball. Those are instruments, not captions.
+
+**Pinch to zoom**, since there is no scroll wheel.
+ It feeds the same per-view
+zoom the wheel uses, so each view's limits and its choice of range-versus-lens
+are honoured without the gesture code knowing which kind of view it is looking
+at.
+
+**A layout that fits.** Every panel was pinned to a corner of a desktop window
+and sized in pixels. `.hudcheck/layout-check.mjs` drives the real markup and CSS
+through **nine real device viewports** and asserts no two panels overlap,
+nothing hangs off the screen, and every tap target clears 40×32 px.
+
+The breakpoint that mattered was not the one you would reach for. Keyed on
+`max-width: 900px` it missed every large phone — an iPhone 15 Pro Max in
+landscape is **932 × 430** and a Galaxy S24 Ultra 915 × 412, both of which sail
+past a 900 px width query while having barely four hundred pixels of height for
+a layout built for nine hundred. The result was the full desktop layout on a
+phone, key list and all, everything overlapping everything. **A phone in
+landscape is short before it is narrow**, so the query is on height too, at
+560 px — which catches every phone and no tablet.
+
+The check also produced two false clean runs of its own, documented there
+because the second is a good trap: `offsetParent` is null for `position: fixed`
+elements by spec, which is every control on this screen, so it quietly stopped
+testing the things it was written for and reported everything fine.
+
+
+**Detection is a guess, so it is backed up twice.** `pointer: coarse` is false on
+Android in "Desktop site" mode, on some Windows tablets, and in a few in-app
+webviews — and when the guess misses, the result is the worst failure this app
+has: a phone showing a trainer that asks you to lower the gear, nothing on
+screen to do it with, and no hint that anything is missing. So a pointer event
+that reports `touch` switches the controls on regardless of what the device
+claimed at boot (a finger is evidence, not a prediction), and `?touch=1` forces
+them on for anything both of those miss. `?touch=0` forces them off and *stays*
+off — a flag whose job is to test the keyboard path on a machine with a
+touchscreen is no use if the first tap undoes it.
+
+In portrait, a phone is asked to turn sideways rather than shown a broken view.
+A carrier approach is a horizon problem and there is no horizon worth looking at
+in portrait.
+
+### The gear comes down when you put it down
+
+The Tomcat used to run up the starboard side at 350 knots with its
+undercarriage hanging out, and the cause is worth recording: the gear was not
+unmodelled, it was modelled **twice**. The author of the glb built
+`f14a-gearOn` — the legs, the wheels and the open doors, ten thousand triangles
+of it — and `f14a-gearOff`, a hundred and eighty-seven triangles of closed bay
+doors. Both were being drawn, because nothing was reading the node names to find
+out they existed.
+
+`src/scene/stateVariants.js` reads the `<part>On` / `<part>Off` convention
+generically rather than hard-coding one aeroplane's node names, so a model that
+does not use it yields nothing and nothing changes. A one-sided match — the
+refuelling probe ships only its retracted half — is deliberately harmless rather
+than an error, which is the right failure mode for a heuristic reading arbitrary
+names.
+
+It also shipped broken once, in a way worth recording. The scanner was written,
+documented and unit-tested, and *never called* — an edit script aborted between
+adding the method and adding its call site, and every test still passed because
+they exercised the pure logic rather than the wiring. The aeroplane flew the
+pattern with its wheels down and nothing anywhere said why. `verify.mjs` now
+checks that a list of model-layer methods are actually invoked by somebody,
+which is cheap and catches a whole family of half-landed edits.
+
+The parked aircraft on the deck get their gear forced down at clone time,
+because `clone()` copies `visible` as it stands and the deck park is placed once
+at load — a jet cloned while the flying aeroplane happened to be clean would
+have sat on its belly for the whole session.
+
+### The cockpit view
+
+You sit inside the downloaded model, not in a procedural stand-in — the same
+aeroplane you see from the chase view, with the camera at the pilot's eye.
+
+Finding that eye is less obvious than it sounds. A Tomcat has **two**
+cockpits, and the natural guess of "28% of the way back from the nose" lands
+squarely on the bulkhead between the pilot and the RIO: the camera ends up
+inside solid structure, which looks like a broken model rather than a
+misplaced camera. So `src/scene/cockpitProbe.js` measures it. A cockpit is a
+cavity — open volume near the centreline with a canopy over it — and scanning
+that measure along the fuselage finds both seats. On this model the pilot is
+at 23.0% of the length and the RIO at 34.0%, and the console prints both at
+load along with the numbers to paste into `constants.js` if you swap the
+aeroplane.
+
+If the seat height still is not right, `Num 8` and `Num 2` move it live and
+print the value to keep. The seat moves the *view* only — never `eye`, which
+is where the ball is flown from.
+
+---
+
+## The pattern, and where its numbers come from
+
+Every number below is derived, not chosen, and `npm test` flies the pattern and
+checks all of them.
+
+| NAVAIR fig 8-3 says | the trainer flies |
+| --- | --- |
+| Wing sweep 68°, 300–350 KIAS, 800 ft, hook down, SAS on | 68° → 20°, 800 ft, 350 kt |
+| Break at 45–60° bank, boards out, throttles idle, **level** at 800 ft | 60°, level, 800 ft |
+| Wing sweep 20°, gear down below 280 KIAS | 20° by the downwind |
+| Slats/flaps below 225 KIAS | ✓ |
+| DLC selected | ✓ |
+| On-speed indexer, 15 units | 15.0 units |
+| 600 feet altitude | 596 ft at the abeam |
+| Abeam position commence turn, 1 to 1.2 nmi | 1.16 nm at the abeam |
+| 90° position, doughnut, 450 to 500 feet | 496 ft, 15.1 units |
+| Intercept glide slope ~3/4 mile, 360 feet, on-speed | 353 ft, centred ball, 15.0 units |
+| Groove 15 to 18 seconds | 16.5 s |
+| Call side number, Tomcat, ball, state, type approach | ✓, and the type follows the switch |
+| — | 3 wire, 4 ft off centreline |
+
+Not implemented: the 15–17 second break interval (you are the only aeroplane
+in the pattern) and the bolter / wave-off branch (the rails always trap).
+
+### Where the book fights itself
+
+The chart gives four numbers for the back half of the pattern — abeam 1 to
+1.2 nm, 450 to 500 ft at the 90, glide slope at 3/4 mile, groove 15 to 18
+seconds — and they are one geometric problem, not four independent limits.
+Abeam distance sets the turn radius; radius sets how long the turn takes; and
+everything the carrier steams during the turn becomes groove length.
+
+Tuned to the chart's abeam, the turn is over in 59 seconds, the ship makes under
+3,000 ft, and you roll out a third of a mile astern with a 13 second groove and
+the 90 four hundred feet up. Three of the four numbers missed to hit one.
+
+So it is **solved rather than argued about**. `scripts/sweep.mjs` flies the
+whole parameter space — abeam against bank against where the turn hands over to
+the lineup capture — and checks every combination against all six published
+limits at once. 119 of 960 satisfy all of them, and every one is at 1.24 nm or
+wider. The pattern flies the pick: **1.28 nm commanded**, which the aeroplane
+reaches at 1.16 nm because it is still closing on the line out of the break.
+
+The one number that gives is the abeam distance, and it is the right one to
+give: 500 ft on a distance judged by eye off a wingtip is the only error in the
+list you cannot see out of the window. The other three you look at directly —
+the altitude at the 90, the ball at the intercept, and how long you have to fly
+it.
+
+### The surprise in the arithmetic
+
+The approach turn has to do three things at once: sweep about 189° (180 plus
+the angled deck), close the lateral gap between the downwind line and the
+extended centreline, and take long enough that the ship steams far enough away
+to leave you a groove worth flying.
+
+That last term is the biggest — bigger than the abeam distance, bigger than the
+bank angle. **Everything the carrier travels during the turn becomes groove
+length.** A textbook 27° turn is over in 47 seconds, the ship makes barely
+2,000 ft in that time, and you roll out inside half a mile with an eleven
+second groove. That is not a CASE 1, it is an emergency.
+
+At 30 knots of ship, the book's 1.20 nm abeam closes on the centreline with
+24.3° of bank — a 3,800 ft radius — and leaves a 13½ second groove. The bank is
+inside the "not more than 30" limit and the abeam is exactly the chart's, which
+is the check that the arithmetic is describing the real manoeuvre rather than a
+convenient one.
+
+### It is kinematics, not a spline
+
+The path is commanded, but the aeroplane on it is not faked. It turns at the
+radius its bank angle and speed imply, and it holds the angle of attack its
+weight and load factor imply — 15 units on speed, rising in the bank, which is
+why the speed creeps up in the approach turn exactly as it does in the
+aeroplane. Pitch attitude in the groove comes out around 8° nose up because
+that is what the lift equation says, not because someone typed it in.
+
+That matters for a procedures trainer specifically: the sight picture has to be
+right or you learn the wrong one. A spline would give a pretty path with a
+nonsense attitude on it.
+
+---
+
+## Why it does not look like it is on rails
+
+It is on rails. It should not look like it.
+
+A commanded path is a mathematical curve, and a mathematical curve is the one
+thing a real aeroplane never flies. Every number in this trainer can be exactly
+right — bank angle, turn radius, descent rate, sight picture — and the result
+still reads as a model being dragged along a wire, because nothing in it ever
+varies and the eye is very good at spotting that.
+
+Four things fix it, and three of them were measurable faults rather than
+matters of taste. `scripts/timeline.mjs` prints all of these.
+
+**Roll is second order.** The commanded bank used to be reached by clamping how
+fast the bank angle could change, which meant roll rate went from nothing to its
+limit between two frames and back to nothing just as abruptly: a measured
+**3,900 °/s²** of roll acceleration, a step with no equivalent in anything that
+has mass. Now the guidance asks for a bank angle, the pilot answers with a roll
+*rate*, and that rate is reached at a finite roll acceleration — **55 °/s²**,
+which is what a hand on a stick does. Every turn in the pattern now begins and
+ends the way one does.
+
+**The discontinuities at leg boundaries are gone.** A leg change swaps one
+altitude law for another between two frames and the aeroplane inherited the
+difference directly: **38,000 fpm/s**, visible as a pitch snap. The commanded
+vertical speed is rate-limited now, the deceleration eases in and out instead of
+switching, and the flight path angle is damped onto the deck rather than
+assigned. Peak pitch rate went from **305 °/s to 14.5**.
+
+**There is light turbulence.** Not weather — honesty. A degree and a half of
+bank the pilot has to take out, ninety feet a minute of vertical, a knot or two
+of speed, a little sideslip so the nose is never perfectly aligned with the
+flight path. Plus the **burble**: the air behind a carrier is genuinely
+disturbed by the island and the hull, and the classic signature is a sink from
+about a quarter mile in and a push over the round-down. It fades out before the
+ramp, because the ball is an *angle* — full scale is 0.7°, which is 37 ft at
+half a mile and under 4 ft at the ramp — and a trainer that grades you on where
+the hook lands should not be grading you on scripted gusts.
+
+None of it is random. It is a sum of sines at mutually irrational periods, so it
+never repeats over a pattern and is identical every run — turbulence from
+`Math.random()` would mean a build that fails one time in fifty with nobody able
+to reproduce it.
+
+**The pilot has a neck.** The cockpit camera used to be welded to the airframe —
+`camera.quaternion.copy(state.quaternion)`, one line, obviously correct, and the
+reason simulator cockpit footage never looks like the real thing. A head arrives
+about 70 ms after the aeroplane does, takes up slightly less than all of the
+roll because it is attached to someone looking at a horizon, and swings a couple
+of centimetres sideways when the aircraft rolls. None of that is visible in a
+screenshot. All of it is visible in motion.
+
+---
+
+## Where the aerodynamics come from
+
+The angle of attack the trainer flies is solved from a linearisation of the
+JSBSim flight model in `src/fdm/data/aircraft/f-14b/`, which is retained as the
+aerodynamic source of record. `npm run verify` re-parses that XML and asserts
+the linear model still reproduces it — lift-curve slope, flap increment, the
+indexer gain, and the resulting approach speed. Retune the flight model and the
+rails follow, or the build fails.
+
+The XML also still earns its keep on its own terms: the same check confirms the
+model trims at 136.6 knots and 15 units at 54,000 lb, gives an L/D of 5.07 on
+approach, and puts the minimum-drag CL below the approach CL — which is what
+"on the back of the power curve" means and is the single most important
+property of a carrier approach.
+
+The WASM flight model itself is gone. It was
+[JSBSim](https://github.com/JSBSim-Team/jsbsim) via
+[`@0x62/jsbsim-wasm`](https://github.com/0x62/jsbsim-wasm), and with nobody
+hand-flying there is nothing for it to do — while a 5 MB binary on the boot
+path is a way for the trainer to fail to start. Its cross-origin isolation
+headers went with it, which is why deploying this is now completely ordinary.
+
+---
+
+## The world around the ship
+
+The sea used to be an empty grey plane with a grey ship on it and nothing to say
+either of them was moving. Most of what fixed that turns out to be procedural
+rather than decorative:
+
+**The wake.** How you actually find the boat: you see the white line long before
+you can make out the hull, and it points at the ship. From the downwind it is
+the clearest indication of base recovery course you have. The shape is not
+invented — a displacement hull leaves a *Kelvin wake*, with divergent arms at a
+half-angle of **19.47°**, and that angle is a constant regardless of the ship's
+speed or size, which is one of the more surprising results in naval
+hydrodynamics.
+
+**The task group.** A plane guard destroyer astern to port and a cruiser out on
+the bow. They exist for scale: an empty ocean gives the eye nothing to measure
+against, and a ship a mile away looks the same as a ship five miles away.
+`test-deck.mjs` keeps them out from under the groove and off the downwind.
+
+**The deck park.** Nine aircraft on the bow, the street and the point — and
+every one of them checked against the **foul line**, because the angled deck is
+the landing area and anything inside it is a wave-off. That check is entirely
+invisible: a jet parked six feet inside the landing area looks exactly like one
+parked six feet outside it from every camera angle in this simulator.
+
+**The weather.** Scattered cumulus with bases at 3,500 ft and a thin cirrus
+sheet above. The base altitude is a *procedural* number, not an aesthetic one:
+CASE 1 requires a ceiling of at least 3,000 ft and five miles of visibility, and
+below that you would be flying a different recovery entirely — a marshal stack,
+a timed approach, a controlled descent. The first version had cloud bases at
+271 ft, because a sprite's position is its centre and half its height hangs
+below it, which is a sky that contradicts the procedure the trainer teaches.
+
+**Whitecaps**, which form where a wave is both tall *and* steep. Keying on
+height alone paints a cap on every rounded swell and the sea turns to porridge.
+The steepness comes from the shaded normal rather than the vertex gradient,
+because the mesh quads are 29 m across and four of the six wave components are
+shorter than that — the vertex gradient is aliased, and whitecaps came out as
+29 m triangular facets.
+
+---
+
+## Testing
+
+```
+npm test
+```
+
+Thirteen suites, none of which need a browser, a GPU or a graphics driver:
+
+- **`verify.mjs`** — XML well-formedness, JS syntax, every relative import
+  resolves, the rail aerodynamics still agree with the flight model, every
+  procedure step names a real key on a real leg, every DCS binding reaches a
+  handler, and the approach-regime arithmetic above
+- **`test-rails.mjs`** — flies the whole pattern and measures it against
+  NAVAIR fig 8-3 point by point: a level break at 800, 600 at the abeam, 450–500
+  on the doughnut at the 90, the glide slope intercepted at 3/4 mile and 360 ft
+  with a centred ball, the ball *high* before that (which is what makes it an
+  interception), wings aft at the initial and forward by the downwind, and the
+  hook on the 3 wire. Also that a quarter of the step rate lands in the same
+  place, because you should not be graded against a different aeroplane on a
+  different monitor
+- **`test-procedures.mjs`** — three scripted pilots: one who does everything,
+  one who does nothing, and one who is always late. Between them they prove
+  that every gate can hold, that every gate can *release*, that a held pattern
+  still lets you move the throttle, that working ahead is credited, and that
+  nothing is credited before its time
+- **`test-keymap.mjs`** — the promise that the keys transfer. Mostly checks
+  that the *wrong* keystroke is rejected: plain `H` is not the hook, `LCtrl+G`
+  is not the gear toggle, and releasing `Ctrl` before `G` releases the command
+  that was actually pressed
+- **`test-geometry.mjs`** — deck-frame round trips, ball and lineup signs, the
+  landing area fitting inside the deck, wind over deck, hook-to-eye at approach
+  attitude, and the practice-the-groove start landing on a centred ball
+- **`test-cockpit.mjs`** — casts 928 rays from the design eye through the
+  forward cone and asserts nothing solid is in the way. This exists because the
+  first working build rendered a screen of grey with no world in it: the
+  cockpit tub was a single box and the camera was inside it
+- **`test-visibility.mjs`** — the hand-over from the procedural jet to the
+  downloaded glTF, which once made the aircraft vanish entirely
+- **`test-autofit.mjs`** — model auto-alignment, driven with a synthetic
+  aircraft in four orientations and five unit conventions
+- **`test-cockpit-probe.mjs`** — finding the cockpits in a downloaded model,
+  driven with a synthetic two-seater. Includes the two traps that broke the
+  first version: the nose avionics bay is also a hollow near the centreline
+  directly in front of the pilot, and the fins are a metre taller than any
+  canopy
+- **`test-deck.mjs`** — the deck park and the weather. Every parked aircraft has
+  to be clear of the landing area, because a jet inside that strip is a **foul
+  deck** and a foul deck is a wave-off; six of the first nine spots were over
+  open water and two more were foul, and from every camera in this simulator all
+  of them looked fine. Also holds the cloud base above the 3,000 ft CASE 1
+  minimum, which is not decoration — below it you would be flying CASE 3
+- **`test-camera.mjs`** — head lag and the six views' controls. The head lag is
+  small enough to break without anyone noticing: too stiff and it does nothing,
+  too soft and the cockpit swims, and either way it renders. The one that really
+  bites is heading wrap — damping 359 toward 1 the naive way whips the view 358°
+  the wrong way, once per pattern, at the moment the aeroplane rolls out of the
+  break. The view controls are checked the blunt way: **every** view must
+  respond to a drag and to the wheel, must keep its limits under an absurd
+  amount of both, and must not disturb any other view. It also checks the seat
+  height leaves the deck visible over the nose at approach attitude, which is
+  the whole forward-view case for an F-14
+- **`test-hud.mjs`** — combiner geometry. Confining the symbology to the glass
+  is a few lines of clipping; getting the *size* of that glass right is
+  trigonometry, and trigonometry wrong by a factor looks perfectly plausible on
+  screen — a HUD twice the size it should be is still a HUD, just one teaching
+  the wrong sight picture. So the sizing is checked against angles: the radius
+  is the tangent ratio and not a degrees-per-pixel approximation, it scales by
+  exactly the magnification when you zoom, the symbology and its labels fit
+  inside the circle at every size, and the HUD disappears when the glass leaves
+  the screen
+- **`test-mobile.mjs`** — device tiering and the on-screen controls. A phone
+  cannot fail loudly here: send it down the desktop path and it does not error,
+  it renders at nine frames a second, which reads as "the site is slow" rather
+  than as a bug with a cause. And a touch button naming a binding that does not
+  exist is drawn, styled, sized for a finger, and silent
+- **`test-shaders.mjs`** — GLSL that will not compile passes every other check
+  in this repository and then renders a black screen. It parses each stage and
+  checks that everything it references is declared *in that stage*, since the
+  vertex and fragment shaders share no scope; that every uniform is actually
+  supplied from JavaScript; and that the horizon disc is still positioned from
+  the wave amplitudes the shader really uses
+
+Two more scripts are instruments rather than tests, and both are worth running
+when a number looks wrong:
+
+- **`node scripts/timeline.mjs`** — flies one pattern and prints every leg's
+  duration, ground distance, altitude and speed, the pattern geometry against
+  the book, and the peak roll acceleration, pitch rate and vertical-speed step.
+  This is what "does it feel like the right size" reduces to.
+- **`.hudcheck/`** — renders the HUD on its own, with no npm, no GPU and no
+  simulator around it. A display can satisfy every geometric assertion and still
+  be unreadable, so this is how you actually look at it. `python3 -m http.server
+  8811`, then open `/.hudcheck/`.
+- **`node scripts/sweep.mjs`** — flies the entire parameter space of abeam
+  distance, bank angle, handover point and capture lead, and reports which
+  combinations satisfy all six published limits at once. This is what produced
+  the numbers in the pattern table, and it exists because tuning three coupled
+  knobs one at a time finds a corner of the space rather than the answer.
+
+The tests are the reason the numbers above can be trusted. Every single one of
+them was wrong at some point while this was being built, and none of the
+failures looked like failures: the pattern completed, the aeroplane trapped, and
+the screenshots were fine.
+
+---
+
+## Deployment
+
+**See [DEPLOY.md](DEPLOY.md)** for the whole story — what it costs to serve, why
+Cloudflare Pages is free where the others are merely cheap, and how to hang it
+off an existing site as a subdomain or under a path.
+
+The short version: it is a static site. No server, no database, no build-time
+secret, and no cross-origin isolation, WASM MIME types or SharedArrayBuffer any
+more. Configs for Cloudflare Pages (`public/_headers`, `public/_redirects`),
+Netlify (`netlify.toml`) and Vercel (`vercel.json`) are all in the repo; pick
+one and point it at the branch.
+
+One thing that matters if you mount it anywhere other than the root of a domain:
+every asset URL is relative to the document, deliberately. A root-absolute
+`/models/f14-tomcat.glb` works fine until the trainer lives at `example.com/sim/`,
+at which point the aeroplane 404s, the glTF loader's non-fatal fallback swallows
+it, and you get the procedural airframe with no error and no clue why. `npm test`
+checks for it.
+
+---
+
+## The aircraft model
+
+`public/models/f14-tomcat.glb` is *"F-14 Tomcat - Fighter Jet - Free"* by
+**bohmerang**, licensed **CC Attribution-NonCommercial-ShareAlike**. The credit
+line shown in the corner of the screen is a condition of that licence — do not
+remove it while using the model.
+
+It is **non-commercial**. If this ever needs to run commercially, KOG_THORNS'
+*"Grumman F-14B Tomcat"* is plain CC BY 4.0 and is the B model besides; swap
+the filename and the credit in `src/config/constants.js` and nothing else
+changes.
+
+The model is auto-fitted on load: scaled to a true 19.1 m length, yawed so the
+nose faces −Z, and slid fore and aft until the design eye lands 28% back from
+the nose. The fuselage axis is identified by **symmetry**, not by length,
+because on an F-14 the span (19.55 m) is actually *longer* than the aeroplane
+(19.10 m) and "longest axis wins" picks the wrong one about half the time.
+
+---
+
+## Layout
+
+```
+src/
+  rails/          the aeroplane, flown for you
+    legs.js         the CASE 1 as a sequence of legs, with the arithmetic
+    RailsFlight.js  coordinated-turn integrator and leg sequencer
+    aero.js         alpha solved from lift, calibrated against the JSBSim XML
+    air.js          light turbulence and the burble, deterministic
+  procedures/     the instructor
+    steps.js        the twelve items
+    ProcedureTrainer.js  arming, gating, the hold, the debrief
+    PilotControls.js     what you can change, and how long it takes
+  input/
+    DcsKeymap.js    DCS default bindings, matched with exact modifiers
+    TouchControls.js  on-screen controls, labelled with the keys they stand for
+    MouseLook.js      mouse look, and pinch to zoom
+  world/
+    Carrier.js      ship kinematics and the deck-frame geometry
+    deckSpots.js    where the parked jets go, and the foul-line check
+    deckOutline.js  the flight deck as a polygon — "is this point on the ship"
+    taskGroup.js    the screen: plane guard and cruiser
+    cloudField.js   where the weather is, with no three.js attached
+  scene/            Three.js: aircraft, carrier, ocean, sky, cameras
+    Wake.js         Kelvin wake and bow wave
+    headLag.js      the pilot's head, which is not bolted to the airframe
+    viewControl.js  per-view look state, drag, zoom and near plane
+    hullDetect.js   which parts of a downloaded model you see through
+    stateVariants.js  gear up / gear down, read from the model's node names
+    Clouds.js       cumulus and cirrus sprites
+    EscortModel.js  the escorts
+  cockpit/          procedural cockpit and gauges
+  hud/
+    HUD.js          canvas HUD, ball, AoA indexer
+    combiner.js     how big the glass is, and where
+    cockpitProbe.js   finds the crew stations in a downloaded model
+  ui/Guidance.js    the card, the checklist, the phase strip, the debrief
+  fdm/data/         the JSBSim aircraft XML, kept as the aerodynamic source
+```

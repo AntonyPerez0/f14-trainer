@@ -1,0 +1,13 @@
+# Long-lived caching for the build output and the aircraft model. Everything in
+# /assets/ is content-hashed by Vite, so it can never go stale.
+#
+# There are deliberately no Cross-Origin-Opener-Policy or
+# Cross-Origin-Embedder-Policy headers here. They were required by the JSBSim
+# WebAssembly module, which is gone; leaving them behind would keep COEP's
+# blocking of cross-origin subresources for no benefit at all.
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/models/*
+  Cache-Control: public, max-age=31536000, immutable

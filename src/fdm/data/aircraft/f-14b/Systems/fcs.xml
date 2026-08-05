@@ -1,0 +1,565 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  F-14B flight control system.
+
+  SIGN CONVENTIONS USED BY THIS PROJECT (read this before touching the JS side):
+
+    fcs/elevator-cmd-norm   +1 = stick FULL AFT  = nose up
+    fcs/aileron-cmd-norm    +1 = stick RIGHT     = roll right
+    fcs/rudder-cmd-norm     +1 = right pedal     = nose right
+
+  The +1 = nose-up choice is the opposite of the bare JSBSim convention, so a
+  deliberate -1 gain sits between the pilot command and the stabilator surface
+  angle. Everything downstream of that gain is in JSBSim's own convention.
+
+  The three stability-augmentation dampers are not decoration. Keyboard input is
+  a step function — full deflection or nothing — and without rate damping the
+  airframe is close to unflyable in the groove. Gains are scheduled on IAS so
+  the jet does not become twitchy at pattern speed and mushy at 400 knots.
+-->
+<system name="F-14B Flight Control System">
+
+  <!-- =================================================================== -->
+  <!--  PITCH                                                              -->
+  <!-- =================================================================== -->
+  <channel name="Pitch" execrate="1">
+
+    <!--
+      TRIM IS SUMMED AFTER THE ACTUATOR, NOT BEFORE IT.
+
+      This looks like a detail and is not. The stabilator actuator is rate
+      limited to 3.5 per second, so a trim change routed through it needs the
+      better part of a second to take effect. Any trim solver that sets a trim
+      value, steps the model once and reads the resulting pitching moment
+      therefore measures an elevator that has barely moved — the sensitivity it
+      computes is nearly zero, and the solve fails to converge. That is exactly
+      what happened.
+
+      Summing trim downstream of the actuator makes trim authority immediate
+      and the solve deterministic. It is also closer to the real jet, where
+      trim drives a separate actuator rather than the stick's own.
+    -->
+    <!--
+      PITCH COMMAND GAIN, SCHEDULED ON AIRSPEED.
+
+      Without this the stabilator moves its full 24 degrees no matter how fast
+      the aircraft is going, and 24 degrees of stabilator is 39 degrees of
+      angle-of-attack change whatever the speed. That works out at 16 g at 350
+      knots and 38 g at 550 — a keyboard tap snaps the jet into a departure,
+      which is exactly what "flies completely unrealistically" feels like.
+
+      Real aeroplanes do not behave that way, for the same reason: either the
+      flight control system schedules authority against dynamic pressure, or
+      the stick forces rise so steeply with q that the pilot cannot pull it.
+      Either way, full aft stick gives you roughly the same g at any speed.
+
+      This schedule holds full stick at about 6.5 g — the F-14's limit —
+      everywhere above 350 knots, and hands back full alpha authority below
+      300 where the wing stalls before the airframe is threatened. Verified
+      across the envelope by `npm run test` (scripts/test-handling.mjs).
+
+      Trim is deliberately NOT scaled by this: it is summed downstream of the
+      actuator and keeps full authority, which it needs to hold 15 units on
+      approach.
+    -->
+    <scheduled_gain name="fcs/pitch-stick-sum">
+      <input> fcs/elevator-cmd-norm </input>
+      <table>
+        <independentVar lookup="row">velocities/vc-kts</independentVar>
+        <tableData>
+           80.0   0.650
+          150.0   0.600
+          250.0   0.550
+          300.0   0.440
+          350.0   0.360
+          450.0   0.220
+          550.0   0.150
+          800.0   0.100
+        </tableData>
+      </table>
+      <clipto>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </clipto>
+    </scheduled_gain>
+
+    <scheduled_gain name="fcs/pitch-damper">
+      <input> velocities/q-rad_sec </input>
+      <table>
+        <independentVar lookup="row">velocities/vc-kts</independentVar>
+        <tableData>
+           80.0   -1.05
+          140.0   -0.80
+          250.0   -0.48
+          400.0   -0.28
+          700.0   -0.16
+        </tableData>
+      </table>
+      <clipto>
+        <min> -0.40 </min>
+        <max>  0.40 </max>
+      </clipto>
+    </scheduled_gain>
+
+    <summer name="fcs/pitch-command-total">
+      <input> fcs/pitch-stick-sum </input>
+      <input> fcs/pitch-damper </input>
+      <clipto>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </clipto>
+    </summer>
+
+    <actuator name="fcs/stabilator-actuator">
+      <input> fcs/pitch-command-total </input>
+      <rate_limit> 3.5 </rate_limit>
+      <lag> 55.0 </lag>
+      <clipto>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </clipto>
+    </actuator>
+
+    <summer name="fcs/stabilator-total">
+      <input> fcs/stabilator-actuator </input>
+      <input> fcs/pitch-trim-cmd-norm </input>
+      <clipto>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </clipto>
+    </summer>
+
+    <!-- Invert: stick aft (+) must become a negative surface angle so that a
+         negative Cm_de yields a positive (nose-up) pitching moment. -->
+    <pure_gain name="fcs/stabilator-signed">
+      <input> fcs/stabilator-total </input>
+      <gain> -1.0 </gain>
+    </pure_gain>
+
+    <!--
+      SYMMETRIC RANGE, ON PURPOSE.
+
+      aerosurface_scale maps the domain linearly onto the range, so an
+      asymmetric range means zero input does NOT give zero deflection: the
+      previous -0.4712/+0.2618 pair put the stabilator at -6 degrees with the
+      stick and trim both centred. A permanent hidden bias makes the aircraft's
+      neutral point a mystery and gives the trim solver a moving target for no
+      benefit. The real stabilator's travel is asymmetric; the flying quality
+      that buys is not worth the confusion it costs.
+    -->
+    <aerosurface_scale name="fcs/elevator-pos-rad">
+      <input> fcs/stabilator-signed </input>
+      <domain>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </domain>
+      <range>
+        <min> -0.4189 </min>  <!-- -24 deg -->
+        <max>  0.4189 </max>  <!-- +24 deg -->
+      </range>
+    </aerosurface_scale>
+
+    <pure_gain name="fcs/elevator-pos-deg">
+      <input> fcs/elevator-pos-rad </input>
+      <gain> 57.29578 </gain>
+    </pure_gain>
+
+  </channel>
+
+  <!-- =================================================================== -->
+  <!--  ROLL                                                               -->
+  <!-- =================================================================== -->
+  <channel name="Roll" execrate="1">
+
+    <!--
+      Roll authority is scheduled too, but much more gently: roll rate is
+      already self-limiting through roll damping, so the unscheduled jet is
+      only about 50 percent too fast at the top end rather than an order of
+      magnitude. This trims 180 degrees per second at 550 knots back to a
+      Tomcat-like 120.
+    -->
+    <scheduled_gain name="fcs/roll-stick-scaled">
+      <input> fcs/aileron-cmd-norm </input>
+      <table>
+        <independentVar lookup="row">velocities/vc-kts</independentVar>
+        <tableData>
+           80.0   1.000
+          250.0   1.000
+          350.0   0.920
+          450.0   0.780
+          600.0   0.620
+          800.0   0.500
+        </tableData>
+      </table>
+      <clipto>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </clipto>
+    </scheduled_gain>
+
+    <summer name="fcs/roll-trim-sum">
+      <input> fcs/roll-stick-scaled </input>
+      <input> fcs/roll-trim-cmd-norm </input>
+      <clipto>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </clipto>
+    </summer>
+
+    <scheduled_gain name="fcs/roll-damper">
+      <input> velocities/p-rad_sec </input>
+      <table>
+        <independentVar lookup="row">velocities/vc-kts</independentVar>
+        <tableData>
+           80.0   -0.42
+          140.0   -0.34
+          250.0   -0.22
+          400.0   -0.14
+          700.0   -0.09
+        </tableData>
+      </table>
+      <clipto>
+        <min> -0.35 </min>
+        <max>  0.35 </max>
+      </clipto>
+    </scheduled_gain>
+
+    <summer name="fcs/roll-command-total">
+      <input> fcs/roll-trim-sum </input>
+      <input> fcs/roll-damper </input>
+      <clipto>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </clipto>
+    </summer>
+
+    <actuator name="fcs/aileron-actuator">
+      <input> fcs/roll-command-total </input>
+      <rate_limit> 4.0 </rate_limit>
+      <lag> 60.0 </lag>
+      <clipto>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </clipto>
+    </actuator>
+
+    <aerosurface_scale name="fcs/left-aileron-pos-rad">
+      <input> fcs/aileron-actuator </input>
+      <domain>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </domain>
+      <range>
+        <min> -0.3491 </min>
+        <max>  0.3491 </max>
+      </range>
+    </aerosurface_scale>
+
+    <pure_gain name="fcs/right-aileron-pos-rad">
+      <input> fcs/left-aileron-pos-rad </input>
+      <gain> -1.0 </gain>
+    </pure_gain>
+
+    <pure_gain name="fcs/left-aileron-pos-deg">
+      <input> fcs/left-aileron-pos-rad </input>
+      <gain> 57.29578 </gain>
+    </pure_gain>
+
+  </channel>
+
+  <!-- =================================================================== -->
+  <!--  YAW                                                                -->
+  <!--  Includes an aileron-rudder interconnect. On a keyboard you cannot   -->
+  <!--  feed in a quarter of a boot of rudder, so the ARI does the turn      -->
+  <!--  coordination for you the way the real SAS does.                      -->
+  <!-- =================================================================== -->
+  <channel name="Yaw" execrate="1">
+
+    <summer name="fcs/rudder-trim-sum">
+      <input> fcs/rudder-cmd-norm </input>
+      <input> fcs/yaw-trim-cmd-norm </input>
+      <clipto>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </clipto>
+    </summer>
+
+    <scheduled_gain name="fcs/yaw-damper">
+      <input> velocities/r-rad_sec </input>
+      <table>
+        <independentVar lookup="row">velocities/vc-kts</independentVar>
+        <tableData>
+           80.0   -1.40
+          140.0   -1.05
+          250.0   -0.65
+          400.0   -0.40
+          700.0   -0.24
+        </tableData>
+      </table>
+      <clipto>
+        <min> -0.45 </min>
+        <max>  0.45 </max>
+      </clipto>
+    </scheduled_gain>
+
+    <pure_gain name="fcs/ari-command">
+      <input> fcs/roll-trim-sum </input>
+      <gain> 0.16 </gain>
+      <clipto>
+        <min> -0.25 </min>
+        <max>  0.25 </max>
+      </clipto>
+    </pure_gain>
+
+    <summer name="fcs/yaw-command-total">
+      <input> fcs/rudder-trim-sum </input>
+      <input> fcs/yaw-damper </input>
+      <input> fcs/ari-command </input>
+      <clipto>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </clipto>
+    </summer>
+
+    <actuator name="fcs/rudder-actuator">
+      <input> fcs/yaw-command-total </input>
+      <rate_limit> 3.0 </rate_limit>
+      <lag> 50.0 </lag>
+      <clipto>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </clipto>
+    </actuator>
+
+    <aerosurface_scale name="fcs/rudder-pos-rad">
+      <input> fcs/rudder-actuator </input>
+      <domain>
+        <min> -1.0 </min>
+        <max>  1.0 </max>
+      </domain>
+      <range>
+        <min> -0.5236 </min>
+        <max>  0.5236 </max>
+      </range>
+    </aerosurface_scale>
+
+    <pure_gain name="fcs/rudder-pos-deg">
+      <input> fcs/rudder-pos-rad </input>
+      <gain> 57.29578 </gain>
+    </pure_gain>
+
+  </channel>
+
+  <!-- =================================================================== -->
+  <!--  HIGH LIFT — flaps and slats on one handle, as on the jet            -->
+  <!-- =================================================================== -->
+  <channel name="High Lift" execrate="1">
+
+    <kinematic name="fcs/flap-pos-norm">
+      <input> fcs/flap-cmd-norm </input>
+      <traverse>
+        <setting>
+          <position> 0.0 </position>
+          <time>     0.0 </time>
+        </setting>
+        <setting>
+          <position> 1.0 </position>
+          <time>     7.0 </time>
+        </setting>
+      </traverse>
+    </kinematic>
+
+    <pure_gain name="fcs/flap-pos-deg">
+      <input> fcs/flap-pos-norm </input>
+      <gain> 35.0 </gain>
+    </pure_gain>
+
+  </channel>
+
+  <!-- =================================================================== -->
+  <!--  SPEEDBRAKE                                                         -->
+  <!-- =================================================================== -->
+  <channel name="Speedbrake" execrate="1">
+
+    <kinematic name="fcs/speedbrake-pos-norm">
+      <input> fcs/speedbrake-cmd-norm </input>
+      <traverse>
+        <setting>
+          <position> 0.0 </position>
+          <time>     0.0 </time>
+        </setting>
+        <setting>
+          <position> 1.0 </position>
+          <time>     2.2 </time>
+        </setting>
+      </traverse>
+    </kinematic>
+
+  </channel>
+
+  <!-- =================================================================== -->
+  <!--  DIRECT LIFT CONTROL                                                -->
+  <!--  The thumbwheel on the stick that dumps a little lift instantly      -->
+  <!--  instead of waiting for the engines. This is the F-14's answer to    -->
+  <!--  glideslope corrections in close.                                    -->
+  <!-- =================================================================== -->
+  <channel name="DLC" execrate="1">
+
+    <actuator name="fcs/dlc-pos-norm">
+      <input> fcs/dlc-cmd-norm </input>
+      <rate_limit> 2.5 </rate_limit>
+      <lag> 25.0 </lag>
+      <clipto>
+        <min> 0.0 </min>
+        <max> 1.0 </max>
+      </clipto>
+    </actuator>
+
+  </channel>
+
+  <!-- =================================================================== -->
+  <!--  TAILHOOK                                                           -->
+  <!-- =================================================================== -->
+  <channel name="Tailhook" execrate="1">
+
+    <kinematic name="fcs/hook-pos-norm">
+      <input> fcs/hook-cmd-norm </input>
+      <traverse>
+        <setting>
+          <position> 0.0 </position>
+          <time>     0.0 </time>
+        </setting>
+        <setting>
+          <position> 1.0 </position>
+          <time>     2.0 </time>
+        </setting>
+      </traverse>
+    </kinematic>
+
+    <pure_gain name="fcs/hook-pos-deg">
+      <input> fcs/hook-pos-norm </input>
+      <gain> 68.0 </gain>
+    </pure_gain>
+
+  </channel>
+
+  <!-- =================================================================== -->
+  <!--  WING SWEEP                                                         -->
+  <!--  0.0 = 20 deg (full forward), 1.0 = 68 deg (full aft).               -->
+  <!--  Auto schedules on Mach; manual is a blend rather than a switch so    -->
+  <!--  there is no condition parsing to go wrong.                           -->
+  <!-- =================================================================== -->
+  <channel name="Wing Sweep" execrate="1">
+
+    <fcs_function name="fcs/wing-sweep-auto-norm">
+      <function>
+        <table>
+          <independentVar lookup="row">velocities/mach</independentVar>
+          <tableData>
+            0.00   0.000
+            0.68   0.000
+            0.80   0.150
+            0.90   0.350
+            1.00   0.560
+            1.15   0.790
+            1.35   1.000
+            2.50   1.000
+          </tableData>
+        </table>
+      </function>
+    </fcs_function>
+
+    <fcs_function name="fcs/wing-sweep-cmd-norm">
+      <function>
+        <sum>
+          <product>
+            <difference>
+              <value> 1.0 </value>
+              <property> fcs/wing-sweep-mode-manual </property>
+            </difference>
+            <property> fcs/wing-sweep-auto-norm </property>
+          </product>
+          <product>
+            <property> fcs/wing-sweep-mode-manual </property>
+            <property> fcs/wing-sweep-manual-cmd-norm </property>
+          </product>
+        </sum>
+      </function>
+      <clipto>
+        <min> 0.0 </min>
+        <max> 1.0 </max>
+      </clipto>
+    </fcs_function>
+
+    <kinematic name="fcs/wing-sweep-pos-norm">
+      <input> fcs/wing-sweep-cmd-norm </input>
+      <traverse>
+        <setting>
+          <position> 0.0 </position>
+          <time>     0.0 </time>
+        </setting>
+        <setting>
+          <position> 1.0 </position>
+          <time>     6.4 </time>
+        </setting>
+      </traverse>
+    </kinematic>
+
+    <fcs_function name="fcs/wing-sweep-pos-deg">
+      <function>
+        <sum>
+          <value> 20.0 </value>
+          <product>
+            <value> 48.0 </value>
+            <property> fcs/wing-sweep-pos-norm </property>
+          </product>
+        </sum>
+      </function>
+    </fcs_function>
+
+  </channel>
+
+  <!-- =================================================================== -->
+  <!--  THROTTLE                                                           -->
+  <!--  Explicit pass-through so fcs/throttle-pos-norm is always driven,    -->
+  <!--  whatever the JSBSim build's default behaviour is. Spool dynamics    -->
+  <!--  live in the turbine model, not here.                                -->
+  <!-- =================================================================== -->
+  <channel name="Throttle" execrate="1">
+
+    <pure_gain name="throttle-passthrough-left">
+      <input> fcs/throttle-cmd-norm[0] </input>
+      <gain> 1.0 </gain>
+      <output> fcs/throttle-pos-norm[0] </output>
+    </pure_gain>
+
+    <pure_gain name="throttle-passthrough-right">
+      <input> fcs/throttle-cmd-norm[1] </input>
+      <gain> 1.0 </gain>
+      <output> fcs/throttle-pos-norm[1] </output>
+    </pure_gain>
+
+  </channel>
+
+  <!-- =================================================================== -->
+  <!--  INDICATIONS                                                        -->
+  <!--  F-14 AoA is displayed in "units", not degrees. The calibration used  -->
+  <!--  here puts on-speed (15 units) at 10.5 degrees true alpha, which is   -->
+  <!--  the number every other part of this trainer is built around. Change  -->
+  <!--  the gain here and the indexer, the ball logic and the LSO grader all -->
+  <!--  follow automatically.                                                -->
+  <!-- =================================================================== -->
+  <channel name="Indications" execrate="1">
+
+    <pure_gain name="instrumentation/aoa-units">
+      <input> aero/alpha-deg </input>
+      <gain> 1.428571 </gain>
+      <clipto>
+        <min> -5.0 </min>
+        <max> 45.0 </max>
+      </clipto>
+    </pure_gain>
+
+  </channel>
+
+</system>

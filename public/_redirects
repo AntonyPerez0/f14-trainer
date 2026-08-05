@@ -1,0 +1,8 @@
+# Cloudflare Pages reads this file; Netlify reads netlify.toml instead.
+#
+# There is no client-side router here — the trainer is one page — so this is
+# not the usual SPA catch-all. It exists for one case: mounting under a path
+# without a trailing slash. `/sim` has to become `/sim/`, because every asset
+# URL in the build resolves against the document, and `/sim` makes the document
+# look like a file in the root.
+/*  /index.html  200

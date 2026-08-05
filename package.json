@@ -1,0 +1,23 @@
+{
+  "name": "f14-case1-trainer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Web-based F-14B Tomcat CASE 1 carrier recovery procedures trainer. The pattern flies itself; you run the checklist, on DCS World's own key bindings.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "verify": "node scripts/verify.mjs",
+    "test": "node scripts/verify.mjs && node scripts/test-shaders.mjs && node scripts/test-keymap.mjs && node scripts/test-deck.mjs && node scripts/test-autofit.mjs && node scripts/test-rails.mjs && node scripts/test-procedures.mjs && node scripts/test-geometry.mjs && node scripts/test-cockpit.mjs && node scripts/test-cockpit-probe.mjs && node scripts/test-visibility.mjs && node scripts/test-camera.mjs && node scripts/test-hud.mjs && node scripts/test-mobile.mjs"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^5.4.10"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
