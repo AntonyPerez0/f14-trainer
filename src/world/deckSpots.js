@@ -40,9 +40,9 @@ export const DECK_SPOTS = [
   // ---- the street, alongside and abaft the island ------------------
   // Nose outboard over the deck edge: the packed-in parking that makes room on
   // a deck this width for aeroplanes with a 64 ft span.
-  { x: 236, y: 60, headingDeg: 62, name: 'street forward' },
-  { x: 120, y: 63, headingDeg: 68, name: 'street abeam' },
-  { x: -30, y: 62, headingDeg: 74, name: 'street aft' },
+  { x: 236, y: 54, headingDeg: 62, name: 'street forward' },
+  { x: 120, y: 55, headingDeg: 68, name: 'street abeam' },
+  { x: -10, y: 56, headingDeg: 74, name: 'street aft' },
 
   // ---- the point, on the port bow ----------------------------------
   //
@@ -56,7 +56,7 @@ export const DECK_SPOTS = [
   // is exactly why real carriers park there and call it the point.
   { x: 330, y: -92, headingDeg: -34, name: 'the point 1' },
   { x: 258, y: -100, headingDeg: -30, name: 'the point 2' },
-  { x: 402, y: -78, headingDeg: -38, name: 'the point 3' },
+  { x: 402, y: -71, headingDeg: -38, name: 'the point 3' },
 ]
 
 /* ===================================================================== *
@@ -142,6 +142,16 @@ export const PARKED_RADIUS_FT = Math.max(PARKED_HALF_SPAN_FT, PARKED_HALF_LENGTH
 export const PARKED_WHEELS_MARGIN_FT = 12
 
 /**
+ * Where the three wheels are, ship frame, feet. The margin above is round the
+ * middle of the aeroplane, and the nose leg is twenty feet ahead of that.
+ */
+export function wheelsOf({ x, y, headingDeg }) {
+  const c = Math.cos(headingDeg * DEG)
+  const s = Math.sin(headingDeg * DEG)
+  return [[20, 0], [-3, 8.5], [-3, -8.5]].map(([f, r]) => [x + f * c - r * s, y + f * s + r * c])
+}
+
+/**
  * Is this a usable parking spot: clear of the landing area AND on the ship?
  *
  * Both halves are needed and only the first was originally being asked. Six of
@@ -150,6 +160,7 @@ export const PARKED_WHEELS_MARGIN_FT = 12
 export function isUsableSpot(spot, marginFt = 8) {
   return (
     isClearOfLandingArea(spot.x, spot.y, PARKED_RADIUS_FT, marginFt) &&
-    isOnFlightDeck(spot.x, spot.y, PARKED_WHEELS_MARGIN_FT)
+    isOnFlightDeck(spot.x, spot.y, PARKED_WHEELS_MARGIN_FT) &&
+    wheelsOf(spot).every(([x, y]) => isOnFlightDeck(x, y, 2))
   )
 }

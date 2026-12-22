@@ -29,7 +29,17 @@ import {
   recentre,
   wrapPi,
 } from '../src/scene/viewControl.js'
-import { COCKPIT } from '../src/config/constants.js'
+import { AIRCRAFT, CARRIER, COCKPIT, PATTERN, TARGET_TOUCHDOWN_FT } from '../src/config/constants.js'
+import {
+  ISLAND_BLOCKS,
+  LSO_EYE,
+  LSO_PLATFORM,
+  TOWER_VANTAGES,
+  deckEdgeFt,
+  deckToShip,
+  islandBlocks,
+  towerVantage,
+} from '../src/world/carrierLayout.js'
 import {
   HEAD_RATE,
   ROLL_FOLLOW,
@@ -339,6 +349,61 @@ console.log('\n--- the pilot can see over the nose ---')
     `the deck is visible over the nose on speed ` +
       `(${depressionDeg.toFixed(1)} deg of look-down vs ${APPROACH_PITCH_DEG} deg of pitch)`,
   )
+}
+
+console.log('\n--- the tower can see the recovery ---')
+{
+  // This view sat inside the island for a long time and half the screen was
+  // the inside of a wall. So: from where the camera actually stands, the line
+  // to the aeroplane must not go through the island, all the way down the
+  // groove, across the ramp and through the rollout.
+  const at = (x, y, up) => ({ ...deckToShip(x, y), up })
+  for (const [name, v] of Object.entries(TOWER_VANTAGES)) {
+    const inside = ISLAND_BLOCKS.some(
+      ([p, st, lo, hi, a, f]) => v.stbd > p && v.stbd < st && v.up > lo && v.up < hi && v.fwd > a && v.fwd < f,
+    )
+    truthy(!inside, `${name} is not inside the island`)
+  }
+
+  const slope = Math.tan((CARRIER.GLIDESLOPE_DEG * Math.PI) / 180)
+  let blocked = 0
+  let samples = 0
+  for (let x = -PATTERN.GLIDESLOPE_INTERCEPT_FT; x <= 640; x += 10)
+    for (const y of [-60, -30, 0, 30, 60]) {
+      const up = AIRCRAFT.HOOK_TO_EYE_FT + Math.max(TARGET_TOUCHDOWN_FT - x, 0) * slope
+      // Tail to nose, not just the middle of it.
+      for (const d of [-30, 30]) {
+        samples++
+        if (islandBlocks(TOWER_VANTAGES.gallery, at(x + d, y, Math.min(up, 400)))) blocked++
+      }
+    }
+  truthy(blocked === 0, `the whole groove, the trap and the rollout are in the clear (${samples} points)`)
+
+  // The rest of the pattern: whichever vantage is chosen has a clear line.
+  let bad2 = 0
+  let roof = 0
+  for (let brg = 0; brg < 360; brg += 3)
+    for (const [r, up] of [[1500, 740], [7800, 540], [18200, 740]]) {
+      const a = (brg * Math.PI) / 180
+      const jet = { fwd: Math.cos(a) * r, stbd: Math.sin(a) * r, up }
+      const where = towerVantage(jet)
+      if (where === 'bridgeRoof') roof++
+      // The low corner of the roof is allowed to lose a jet dead behind the mast house.
+      if (islandBlocks(TOWER_VANTAGES[where], jet)) bad2++
+    }
+  truthy(roof > 0, 'the starboard side of the pattern is watched from the bridge roof')
+  truthy(bad2 === 0, `and there is no bearing from which the island hides the jet (${bad2} blocked)`)
+
+  // The check can fail: midships of the island is where the camera used to be.
+  truthy(islandBlocks({ fwd: -150, stbd: 67, up: 40 }, at(-1000, 0, 100)), 'a camera inside the island would be caught')
+}
+
+console.log('\n--- the LSO is standing on his platform ---')
+{
+  const edge = deckEdgeFt(LSO_EYE.fwd, -1)
+  truthy(LSO_EYE.stbd < edge && LSO_EYE.stbd > edge - 13, `outboard of the deck edge (${(edge - LSO_EYE.stbd).toFixed(0)} ft)`)
+  truthy(LSO_EYE.fwd > LSO_PLATFORM.aft && LSO_EYE.fwd < LSO_PLATFORM.fwd, 'and between its two ends')
+  truthy(LSO_EYE.up > 4 && LSO_EYE.up < 9, `with his eyes at a man's height (${LSO_EYE.up} ft above the deck)`)
 }
 
 console.log(fails ? `\n${fails} FAILURES\n` : '\nall camera checks passed\n')

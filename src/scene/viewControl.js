@@ -68,7 +68,9 @@ export const VIEW_SETUP = {
     fovRange: [24, 70],
     // The whole jet with sky around it. This was 16, but the camera trailed the
     // aeroplane by its own smoothing lag and 41 is where it really sat.
-    dist: 40,
+    // Then 40, which left a third of the frame to the aeroplane; from here you
+    // can read the number on the fin.
+    dist: 28,
     distRange: [7, 260],
     // Default: a little above and directly astern.
     pitch: 0.2,
@@ -80,10 +82,10 @@ export const VIEW_SETUP = {
     // As chase.
     near: 0.5,
     fovRange: [24, 70],
-    dist: 46,
+    dist: 32,
     distRange: [12, 320],
-    yaw: 0.6,
-    pitch: 0.22,
+    yaw: 0.75,
+    pitch: 0.2,
     pitchRange: [-1.2, 1.35],
   },
   lso: {

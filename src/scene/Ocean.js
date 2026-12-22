@@ -1,354 +1,557 @@
 import * as THREE from 'three'
 
 import { ENV } from '../config/constants.js'
+import { ATMO_GLSL } from './Atmosphere.js'
+import { OceanWaves, PATCH_M } from './OceanWaves.js'
+import { SHIP_GLSL, ShipWakes, WAKE_GLSL, WRAP_M } from './Wake.js'
+import { DEG } from '../util/units.js'
 
 /**
  * The sea.
  *
- * Two pieces, because one mesh cannot do both jobs. A tessellated tile that
- * follows the camera provides wave geometry you can actually see from a
- * hundred feet on final; an enormous flat disc underneath provides horizon out
- * to the visibility limit without a million triangles.
+ * OceanWaves.js works out the shape of the water and Wake.js what the ships
+ * have done to it. This file draws it: one surface from under the camera to the
+ * horizon, sixty kilometres off, lit by the same sky as everything else.
  *
- * The tile snaps to a grid whose spacing matches its own quad size, and the
- * wave function is evaluated in absolute world coordinates. Without both of
- * those the crests slide under the aircraft as the camera moves and the whole
- * ocean appears to crawl — the classic infinite-terrain artefact.
+ * THE MESH is a set of nested square grids centred on the camera, each with
+ * cells twice the size of the one inside it. Every grid is snapped to its own
+ * spacing in the WORLD, and toward its outer edge its odd vertices slide onto
+ * the even ones until it matches the next grid out exactly. Without the first,
+ * crests crawl under the aeroplane as it moves; without the second there is a
+ * crack, or a pop, at every ring.
  *
- * Geometry note: the plane is built in the XY plane and rotated -90 degrees
- * about X, which maps local +Z onto world +Y. That is why wave height is
- * written into the local Z component and not Y.
+ * It curves with the Earth, because from 800 feet the horizon is a real edge
+ * half a degree below eye level and not a fade to nothing.
+ *
+ * THE SHADING rests on one idea: a pixel of distant sea is not one mirror but
+ * thousands of tilted ones, and what it looks like depends on the spread of
+ * their tilts. The slope textures carry that spread (see OceanWaves.js), and it
+ * drives the glitter path, the sharpness of the reflected sky and how reflective
+ * the water is near the horizon. Nothing is faded by distance to stop it
+ * sparkling, because nothing sparkles.
  */
 
-/**
- * Defaults, overridden per device. The wave tile is the heaviest thing in the
- * frame and its cost is the SQUARE of the segment count — 240 to 96 is not a
- * 60% saving, it is an 84% one — so this is the first knob a phone turns.
- */
-const DEFAULT_TILE_SIZE_M = 7000
-const DEFAULT_TILE_SEGMENTS = 240
+/** The curve starts a little way out, so nearby ships sit exactly at y = 0. */
+const FLAT_M = 3000
+const EARTH_R = 6371000
 
 /**
- * The sum of the six per-component amplitude weights in `waveHeight` below.
- *
- * Kept here in JavaScript as well as in the GLSL because the horizon disc has
- * to sit BELOW the deepest possible trough, and the deepest possible trough is
- * `uAmplitude * WAVE_AMP_SUM` — the moment every component happens to line up
- * in phase. `scripts/test-shaders.mjs` re-adds the literals in the shader and
- * fails if the two ever drift apart.
+ * Metres of sideways bend in the largest patch, so that its repeats do not line
+ * up in rows. The same function in both stages, or the light would come off
+ * waves that are somewhere else.
  */
-export const WAVE_AMP_SUM = 2.39
+const PATCH_GLSL = /* glsl */ `
+  uniform vec2 uCam;          // the camera, x and z, wrapped to ${WRAP_M} m
+  uniform vec2 uPatchAt[3];   // and wrapped to each patch
+  vec2 bend(vec2 p) {
+    const float T = ${((2 * Math.PI) / WRAP_M).toExponential(8)};
+    vec2 w = (p + uCam) * T;
+    return vec2(sin(w.y * 3.0 + 1.1) * 52.0 + sin(w.x * 5.0 + w.y * 4.0) * 26.0,
+                sin(w.x * 4.0 + 2.3) * 47.0 + sin(w.y * 7.0 - w.x * 3.0 + 0.7) * 21.0);
+  }
+  vec2 patchUV0(vec2 p) { return (p + uPatchAt[0] + bend(p)) * ${(1 / PATCH_M[0]).toFixed(9)}; }
+  vec2 patchUV1(vec2 p) { return (p + uPatchAt[1]) * ${(1 / PATCH_M[1]).toFixed(9)}; }
+  vec2 patchUV2(vec2 p) { return (p + uPatchAt[2]) * ${(1 / PATCH_M[2]).toFixed(9)}; }
+`
 
 const vertexShader = /* glsl */ `
-  uniform float uTime;
-  uniform float uAmplitude;
-  uniform vec2  uWindDir;
-  uniform vec2  uOffset;
+  ${PATCH_GLSL}
+  ${SHIP_GLSL}
+  attribute float aLevel;
+  uniform float uCell;
+  uniform float uBase;
+  uniform float uHalfGrid;
+  uniform vec2 uTexel;        // metres per texel of the two larger patches
+  uniform sampler2D uDisp0;
+  uniform sampler2D uDisp1;
 
-  varying vec3 vWorldPos;
-  varying vec3 vWorldNormal;
-  varying float vViewDist;
-  varying float vTileDist;
-  varying float vWaveHeight;
-  varying float vSteepness;
-
-  // Six directional waves rather than three.
-  //
-  // Three is not enough: with only a handful of components the crests line up
-  // into a visible rectangular lattice that reads as corrugated iron, not sea.
-  // The fix is more components with mutually irrational-ish directions and
-  // wavelengths, so no two ever come back into phase across the tile. The
-  // steepness also falls with wavelength, which is what makes short chop ride
-  // on long swell instead of all of it looking like the same wave.
-  float waveHeight(vec2 p, out vec2 grad) {
-    const int N = 6;
-    vec2 dirs[6];
-    float lens[6];
-    float amps[6];
-    float spds[6];
-
-    dirs[0] = normalize(vec2( 1.000,  0.230));  lens[0] = 97.0; amps[0] = 1.00; spds[0] = 0.55;
-    dirs[1] = normalize(vec2(-0.517,  1.000));  lens[1] = 61.3; amps[1] = 0.62; spds[1] = 0.71;
-    dirs[2] = normalize(vec2( 0.803, -0.741));  lens[2] = 33.7; amps[2] = 0.37; spds[2] = 0.98;
-    dirs[3] = normalize(vec2(-0.911, -0.395));  lens[3] = 19.1; amps[3] = 0.21; spds[3] = 1.31;
-    dirs[4] = normalize(vec2( 0.271,  0.962));  lens[4] = 11.3; amps[4] = 0.12; spds[4] = 1.77;
-    dirs[5] = normalize(vec2( 0.643, -0.259));  lens[5] =  6.7; amps[5] = 0.07; spds[5] = 2.34;
-
-    float h = 0.0;
-    grad = vec2(0.0);
-
-    for (int i = 0; i < N; i++) {
-      float k = 6.2831853 / lens[i];
-      float a = uAmplitude * amps[i];
-      float ph = dot(dirs[i], p) * k + uTime * spds[i];
-      h += a * sin(ph);
-      grad += dirs[i] * (a * k * cos(ph));
-    }
-    return h;
-  }
+  varying vec2 vStill;        // where this bit of water rests, from the camera
+  varying vec3 vRel;          // and where it is now
+  varying float vHeight;
 
   void main() {
-    // Local (x, y) maps to world (x, -y) once the mesh rotation is applied.
-    vec2 worldXZ = vec2(position.x + uOffset.x, -position.y + uOffset.y);
+    float s = uCell * exp2(uBase + aLevel);
+    vec2 grid = position.xy;
+    vec2 snap = mod(uCam, 2.0 * s);
+    vec2 p = grid * s - snap;
+    float d = max(abs(p.x), abs(p.y)) / s;
+    float melt = clamp((d - uHalfGrid * 0.6) / (uHalfGrid * 0.4 - 4.0), 0.0, 1.0);
+    grid -= mod(grid, 2.0) * melt;
+    p = grid * s - snap;
+    vStill = p;
 
-    vec2 grad;
-    float h = waveHeight(worldXZ, grad);
-    vWaveHeight = h;
-    vSteepness = length(grad);
+    // Read the waves no finer than the grid can carry them.
+    vec2 lod = max(log2(s / uTexel) + melt, 0.0);
+    vec3 wave = textureLod(uDisp0, patchUV0(p), lod.x).xyz + textureLod(uDisp1, patchUV1(p), lod.y).xyz;
+    vHeight = wave.y;
 
-    vWorldPos = vec3(worldXZ.x, h, worldXZ.y);
-    vWorldNormal = normalize(vec3(-grad.x, 1.0, -grad.y));
-
-    // Height goes into local Z, which the mesh rotation turns into world up.
-    // Distance from the tile centre, used to fade the tile into the horizon
-    // disc so the two never meet at a visible edge.
-    vTileDist = length(vec2(position.x, position.y));
-
-    vec4 mv = modelViewMatrix * vec4(position.x, position.y, h, 1.0);
-    vViewDist = -mv.z;
-    gl_Position = projectionMatrix * mv;
+    vec3 q = vec3(p.x + wave.x, wave.y, p.y + wave.z);
+    q.y += shipLift(q.xz);
+    float out_ = max(length(p) - ${FLAT_M.toFixed(1)}, 0.0);
+    q.y -= out_ * out_ / ${(2 * EARTH_R).toFixed(1)};
+    vRel = vec3(q.x, q.y - cameraPosition.y, q.z);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(q, 1.0);
   }
 `
 
 const fragmentShader = /* glsl */ `
-  uniform vec3  uSunDir;
-  uniform vec3  uDeepColor;
-  uniform vec3  uShallowColor;
-  uniform vec3  uSkyColor;
-  uniform vec3  uFogColor;
-  uniform float uFogFar;
+  ${ATMO_GLSL}
+  ${PATCH_GLSL}
+  uniform sampler2D uSlope0;
+  uniform sampler2D uSlope1;
+  uniform sampler2D uSlope2;
+  uniform sampler2D uNoise;
+  uniform sampler2D uFoamTex;
+  uniform vec2 uWind;         // the way it is blowing, x and z
+  uniform float uSkyLight;    // irradiance from the sky, less the sun
+  uniform float uHorizon;     // how far off the edge of the world is, metres
+  // One pixel's step across the water.
+  vec2 gStepX, gStepY;
+  ${SHIP_GLSL}
+  ${WAKE_GLSL}
 
-  uniform float uTileFadeStart;
-  uniform float uTileFadeEnd;
-  uniform float uFoam;
-  // Also declared in the vertex stage. GLSL has no shared scope between the
-  // two — a uniform used in the fragment shader and declared only in the
-  // vertex shader is a compile error, and a compile error in a ShaderMaterial
-  // is a black screen with a console message you have to go looking for.
-  uniform float uTime;
-  uniform float uAmplitude;
-  uniform vec2  uWindDir;
+  varying vec2 vStill;
+  varying vec3 vRel;
+  varying float vHeight;
 
-  varying vec3 vWorldPos;
-  varying vec3 vWorldNormal;
-  varying float vViewDist;
-  varying float vTileDist;
-  varying float vWaveHeight;
-  varying float vSteepness;
+  const float PI = 3.14159265;
 
-  // Cheap value noise, used to roughen the surface normal at a scale far finer
-  // than the mesh can resolve. Without it the sea is glassy between crests and
-  // the specular reads as plastic.
-  float hash(vec2 p) {
-    // Wrapped before hashing. The ship steams at thirty knots, so world
-    // coordinates run into the tens of thousands within minutes, and
-    // sin(2e6) on a float32 has an ULP of a quarter of a radian — the noise
-    // collapses into flat bands and does it differently on every GPU.
-    p = mod(p, 512.0);
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-  }
-  float valueNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1,0)), u.x),
-               mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), u.x), u.y);
+  // Foam is a froth of bubbles, not white paint: as it thins it breaks into a
+  // lace of filaments round dark cells, and a thin film of it is only half
+  // white. x is how white, y how high it is piled, for the light to catch.
+  vec2 froth(float cover, vec2 p, float px) {
+    if (cover <= 0.004) return vec2(0.0);
+    vec4 a = textureGrad(uFoamTex, p / 32.0, gStepX / 32.0, gStepY / 32.0);
+    vec4 b = textureGrad(uFoamTex, p.yx / 8.0 + 0.37, gStepX.yx / 8.0, gStepY.yx / 8.0);
+    vec4 c = textureGrad(uFoamTex, p / 128.0 + 0.19, gStepX / 128.0, gStepY / 128.0);
+    // Evened out, so that 'cover' is honestly the fraction covered.
+    vec3 r = pow(clamp((vec3(a.r, b.r, c.r) - 0.2) * 1.25, 0.0, 1.0), vec3(1.35));
+    float v = clamp((dot(r, vec3(0.45, 0.22, 0.33)) - 0.5) * 1.7 + 0.5, 0.0, 1.0);
+    float lace = smoothstep(0.86 - cover, 1.34 - cover, v);
+    float even = clamp(cover * 0.9 - 0.04, 0.0, 1.0);
+    float thick = mix(max(lace, even * even * 0.5), max(cover - 0.08, cover * cover * 0.6), smoothstep(0.8, 6.0, px));
+    thick = min(thick, 1.0);
+    float bubbles = mix(b.g, 0.7, smoothstep(0.01, 0.06, px));
+    return vec2(thick * mix(0.80, 1.0, bubbles), v * thick);
   }
 
-  // Linear -> sRGB. ShaderMaterial does not get three's automatic colour-space
-  // conversion chunk, so it is done by hand here.
-  vec3 toSRGB(vec3 c) {
-    return mix(c * 12.92,
-               1.055 * pow(max(c, vec3(0.0)), vec3(0.41666)) - 0.055,
-               step(vec3(0.0031308), c));
+  // Smith's masking term for a Gaussian spread of slopes.
+  float lambda(float c, float v) {
+    float a = c / sqrt(max(2.0 * v * (1.0 - c * c), 1e-7));
+    return a > 1.6 ? 0.0 : (1.0 - 1.259 * a + 0.396 * a * a) / (3.535 * a + 2.181 * a * a);
   }
 
   void main() {
-    vec3 n = normalize(vWorldNormal);
+    float dist = length(vRel);
+    vec3 ray = vRel / dist;
+    vec3 V = -ray;
+    vec2 at = vRel.xz;
+    vec3 world = vec3(at.x + cameraPosition.x, 0.0, at.y + cameraPosition.z);
+    gStepX = dFdx(vStill);
+    gStepY = dFdy(vStill);
+    float px = length(abs(gStepX) + abs(gStepY)) * 0.7;
 
-    // Ripple detail. Faded out with distance: at a kilometre it is below a
-    // pixel and only produces shimmer, so it is not worth computing there.
-    float detailFade = 1.0 - smoothstep(120.0, 900.0, vViewDist);
-    if (detailFade > 0.001) {
-      vec2 q = vWorldPos.xz * 0.55;
-      float e = 0.35;
-      float nx = valueNoise(q + vec2(e, 0.0)) - valueNoise(q - vec2(e, 0.0));
-      float nz = valueNoise(q + vec2(0.0, e)) - valueNoise(q - vec2(0.0, e));
-      n = normalize(n + vec3(-nx, 0.0, -nz) * 0.55 * detailFade);
+    // ---- the big picture ------------------------------------------------
+    // Wind is never even. Gusts roughen the water in patches and streaks, and
+    // between them lie slicks where a film on the surface has killed the
+    // ripples. From the air this is most of what there is to see.
+    vec2 w = vStill + uCam;
+    vec2 along = vec2(dot(w, uWind), dot(w, vec2(-uWind.y, uWind.x)));
+    vec4 n0 = texture(uNoise, w / 4096.0);
+    vec4 n1 = texture(uNoise, w / 1024.0 + n0.xy * 0.35);
+    vec4 n2 = OCEAN_LITE ? n1.zwxy : texture(uNoise, vec2(w.x + w.y * 0.5, w.y - w.x * 0.5) / vec2(2048.0, 1024.0) + n0.zw * 0.2);
+    float gust = clamp(0.5 + (n0.x - 0.5) * 1.5 + (n1.y - 0.5) * 1.3 + (n2.z - 0.5) * 0.7, 0.0, 1.0);
+    float film = abs(n1.z - 0.5 + (n0.z - 0.5) * 0.45) * 2.0;
+    float slick = (1.0 - smoothstep(0.02, 0.16, film)) * smoothstep(0.50, 0.66, n0.w * 0.65 + n2.x * 0.35);
+
+    Wake wake = Wake(0.0, 0.0, 0.0, vec2(0.0), 0.0);
+    for (int i = 0; i < SHIPS; i++) shipWake(i, at, wake);
+
+    // ---- slopes, and the spread of the ones too small to see ------------
+    vec4 s0 = texture(uSlope0, patchUV0(vStill));
+    vec4 s1 = texture(uSlope1, patchUV1(vStill));
+    vec4 s2 = texture(uSlope2, patchUV2(vStill));
+    float smoothing = (1.0 - wake.calm) * (1.0 - 0.45 * slick);
+    float g0 = mix(0.86, 1.10, gust) * (1.0 - 0.45 * wake.calm);
+    float g1 = mix(0.62, 1.26, gust) * mix(1.0, smoothing, 0.8);
+    float g2 = mix(0.45, 1.34, gust) * smoothing;
+    vec2 slope = s0.xy * g0 + s1.xy * g1 + s2.xy * g2 + wake.slope;
+    float lost = max(s0.z - dot(s0.xy, s0.xy), 0.0) * g0 * g0
+               + max(s1.z - dot(s1.xy, s1.xy), 0.0) * g1 * g1
+               + max(s2.z - dot(s2.xy, s2.xy), 0.0) * g2 * g2;
+    // Per axis, plus ripples shorter than the smallest patch can hold.
+    float var = lost * 0.5 + 0.0016 * g2 * g2 + 0.0005;
+    float rough = sqrt(var);
+
+    vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
+    float nv = dot(N, V);
+    // Waves hide their own far sides, so a slope facing away is never seen.
+    if (nv < 0.03) {
+      N = normalize(N + V * (0.03 - nv));
+      nv = max(dot(N, V), 0.03);
     }
 
-    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    // ---- light ----------------------------------------------------------
+    float cloud = cloudShadow(world);
+    float blockedAt;
+    float sun = 1.0;
+    float ship = 0.0;
+    float nearShip = 1e9;
+    for (int i = 0; i < SHIPS; i++) nearShip = min(nearShip, length(at - uShip[i].xy) - uShipSize[i].x);
+    if (nearShip < 420.0) sun = 1.0 - shipBlocks(at, uSunDir, 0.006, blockedAt);
+    float lit = cloud * sun;
+    vec3 E = uSunColor * uSunDir.y * lit;
+    vec3 sky = vec3(0.62, 0.86, 1.18) * uSkyLight * mix(0.85, 1.0, cloud) * (1.0 - 0.55 * wake.lee);
 
-    float fresnel = pow(1.0 - max(dot(n, viewDir), 0.0), 4.0);
-    fresnel = clamp(fresnel, 0.02, 1.0);
+    // ---- what is reflected ----------------------------------------------
+    // Seen edge-on, the facets that face you are the ones tilted toward you,
+    // so rough water shows sky from well above the horizon.
+    vec2 toEye = V.xz / max(length(V.xz), 1e-4);
+    float tanv = length(V.xz) / max(V.y, 0.02);
+    float lean = var * tanv / (1.0 + 0.75 * rough * tanv);
+    vec3 M = normalize(vec3(N.xz / max(N.y, 0.2) + toEye * lean, 1.0).xzy);
+    vec3 R = reflect(ray, M);
+    float dip = smoothstep(0.02, -0.22, R.y);
+    R.y = abs(R.y) + 0.004;
+    R = normalize(R);
+    float size = float(textureSize(uSkyMap, 0).x);
+    float lod = max(0.0, log2(rough * 2.2 * size / 6.2831853));
+    vec3 mirror = skyRadiance(R, min(lod, 6.5));
+    // A ray that comes off one wave into the next sees water, not sky.
+    mirror *= (1.0 - 0.55 * dip) * mix(vec3(1.0), vec3(0.90, 0.98, 1.07), nv);
+    // A phone's screen is too small to miss the hull's reflection.
+    if (nearShip < 420.0 && !OCEAN_LITE) {
+      ship = shipBlocks(at, R, 0.05 + rough * 1.1, blockedAt);
+      vec3 steel = vec3(0.115, 0.125, 0.135) * (sky * 0.45 + E * 0.10) * mix(0.35, 1.0, smoothstep(0.0, 9.0, blockedAt));
+      mirror = mix(mirror, steel, ship);
+    }
 
-    vec3 water = mix(uDeepColor, uShallowColor, clamp(n.y * 0.5 + 0.35, 0.0, 1.0));
-    vec3 col = mix(water, uSkyColor, fresnel * 0.85);
+    float f0 = 0.02 + 0.98 * pow(1.0 - nv, 5.0 * exp(-2.69 * rough)) / (1.0 + 22.7 * pow(rough, 1.5));
 
-    // Sun glitter.
-    vec3 h = normalize(uSunDir + viewDir);
-    float spec = pow(max(dot(n, h), 0.0), 220.0);
-    col += vec3(1.0, 0.96, 0.86) * spec * 1.9;
+    // ---- the sun's path -------------------------------------------------
+    vec3 H = normalize(V + uSunDir);
+    vec2 need = -H.xz / H.y;
+    vec2 off = need - slope;
+    float gv = var + 0.0012;
+    float D = exp(-dot(off, off) / (2.0 * gv)) / (2.0 * PI * gv);
+    // Real slopes have longer tails than a bell curve: the stray sparks.
+    float wide = gv * 3.2;
+    D = D * 0.86 + 0.14 * exp(-dot(off, off) / (2.0 * wide)) / (2.0 * PI * wide);
+    float hv = max(dot(H, V), 0.0);
+    float fs = 0.02 + 0.98 * pow(1.0 - hv, 5.0);
+    float cv = max(nv, 0.03);
+    float mask = 1.0 / (1.0 + lambda(cv, gv) + lambda(uSunDir.y, gv));
+    float h2 = H.y * H.y;
+    vec3 glint = uSunColor * lit * fs * D * mask / (4.0 * h2 * h2 * cv) * (1.0 - ship);
 
-    // Broad sheen so the sea is not flat matte away from the specular point.
-    float sheen = pow(max(dot(n, h), 0.0), 12.0);
-    col += vec3(0.9, 0.95, 1.0) * sheen * 0.06;
+    // ---- what comes up from below ---------------------------------------
+    const vec3 DEEP = vec3(0.0026, 0.0190, 0.0415);
+    const vec3 GREEN = vec3(0.006, 0.090, 0.092);
+    // Light spreads sideways down there, so a shadow on the water is much softer
+    // in the blue of it than on the surface.
+    vec3 down = (uSunColor * uSunDir.y * cloud * mix(0.42, 1.0, sun) + sky) / PI;
+    // No two miles of sea are quite the same colour.
+    vec3 water = DEEP * (1.0 + (n0.w - 0.5) * vec3(0.9, 0.75, 0.30) + (n1.x - 0.5) * vec3(0.5, 0.45, 0.25));
+    vec3 body = water * PI * down * 1.05;
+    // Sunlight through the thin upper part of a wave, green against the navy.
+    float thin = clamp(vHeight * 0.75 + 0.30, 0.0, 1.4);
+    float through = pow(max(dot(uSunDir, vec3(ray.x, ray.y * 0.4, ray.z)), 0.0), 3.0);
+    float facing = clamp(dot(slope, V.xz) * -1.0 + 0.12, 0.0, 1.0);
+    body += GREEN * uSunColor * lit * thin * (0.055 + 0.60 * through * facing);
+    // Whitecaps only where the wind is up. Sea state 2 has a few.
+    float breaking = smoothstep(0.34, 0.72, gust) * (1.0 - wake.calm);
+    float caps = s0.w * 1.15 + s1.w * smoothstep(0.05, 0.55, vHeight) * 0.9;
+    float cover = clamp(caps * breaking * 1.45, 0.0, 1.2);
+    // Bubbles under the surface scatter light straight back, and take on the
+    // colour of the metre or two of water it crossed.
+    float milk = 1.0 - exp(-wake.milk * 1.2 - cover * 0.7);
+    body = mix(body, mix(vec3(0.050, 0.225, 0.290), vec3(0.27, 0.50, 0.54), milk * milk) * down, milk * 0.82);
 
-    // ---- whitecaps ---------------------------------------------------
-    //
-    // Foam forms where a wave is about to break, which is where it is both
-    // TALL and STEEP — not merely tall. Keying on height alone paints a white
-    // cap on every rounded swell crest and the sea turns into porridge; the
-    // steepness term is what confines it to the crests that are actually
-    // toppling, which at sea state 2 is a few per cent of them.
-    //
-    // Steepness comes from the SHADED normal 'n', not from the vertex-stage
-    // gradient. The mesh quads are 29 m across and four of the six wave
-    // components are shorter than that, so the vertex gradient is aliased —
-    // and a smoothstep of a linearly interpolated value has a kink at every
-    // triangle edge. Whitecaps would have come out as 29 m triangular facets
-    // with visible banding. 'n' already carries the fine detail noise, so it
-    // varies per pixel and the foam breaks up the way foam does.
-    float crest = smoothstep(0.40, 0.95, vWaveHeight / max(uAmplitude, 0.001));
-    float steep = smoothstep(0.006, 0.055, 1.0 - n.y);
-    float foam = crest * steep * uFoam;
+    vec3 col = body * (1.0 - f0) + mirror * f0 + glint;
 
-    // Streaks of foam blowing downwind off the crests, which is what stops it
-    // reading as a set of identical white dots. Drifting along the WIND, not
-    // due east — it was advecting on X alone regardless of where the wind was
-    // coming from.
-    vec2 drift = uWindDir * uTime * 0.9;
-    float streak = valueNoise(vWorldPos.xz * 0.4 + drift);
-    foam *= 0.4 + 0.85 * streak;
+    // ---- white water ----------------------------------------------------
+    vec2 cap = froth(cover, vStill + uCam, px);
+    vec2 wash = froth(clamp(wake.foam, 0.0, 1.35), vStill + uCam, px);
+    float white = 1.0 - (1.0 - cap.x) * (1.0 - wash.x);
+    // Heaped froth shades itself: bright on top, grey-blue in the hollows.
+    float pile = mix(0.52, 1.0, smoothstep(0.1, 0.85, max(cap.y, wash.y)));
+    vec3 Nf = normalize(vec3(N.xz * 1.3, N.y).xzy);
+    vec3 foamLight = (uSunColor * lit * max(dot(Nf, uSunDir), 0.0) * pile + sky * (0.6 + 0.4 * pile)) / PI;
+    col = mix(col, vec3(0.80, 0.84, 0.86) * foamLight, white * 0.94);
 
-    // Distance fade. Individual whitecaps are not resolvable a mile out; what
-    // you see there is a general lightening, which the fog already provides.
-    foam *= 1.0 - smoothstep(400.0, 2600.0, vViewDist);
+    // ---- the air between ------------------------------------------------
+    col = applyAerial(col, ray, dist);
+    // And at the very edge, exactly what the dome shows there.
+    vec3 edge = skyRadiance(normalize(vec3(ray.x, 0.0, ray.z)), 0.0);
+    col = mix(col, edge, smoothstep(0.35, 0.98, dist / uHorizon));
 
-    col = mix(col, vec3(0.92, 0.95, 0.97), clamp(foam, 0.0, 0.85));
-
-    float fog = pow(clamp(vViewDist / uFogFar, 0.0, 1.0), 1.6);
-    col = mix(col, uFogColor, fog);
-
-    // Fade the tile into the horizon disc over its outer edge. The tile only
-    // reaches 3.5 km; the disc beyond it is a flat colour, so without this
-    // there is a hard ring on the water exactly where the geometry stops.
-    float edge = smoothstep(uTileFadeStart, uTileFadeEnd, vTileDist);
-    col = mix(col, uFogColor, edge);
-
-    // Every built-in material in the scene is tone-mapped by the renderer;
-    // a custom shader has to opt in by hand or it ends up ~10% brighter than
-    // the horizon disc sitting right next to it.
-    #ifdef TONE_MAPPING
-      col = toneMapping(col);
-    #endif
-
-    gl_FragColor = vec4(toSRGB(col), 1.0);
+    gl_FragColor = vec4(min(col, vec3(400.0)), 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `
 
+/** Exported for scripts/test-shaders.mjs, which has no other way to see them. */
+export const OCEAN_SHADERS = { vertexShader, fragmentShader }
+
+/* ------------------------------------------------------------------ *
+ *  Two tiling pictures: broad noise, and foam.                        *
+ * ------------------------------------------------------------------ */
+
+const bakeVertex = /* glsl */ `
+  varying vec2 vUv;
+  void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+`
+
+const HASH = /* glsl */ `
+  vec2 hash2(vec2 p, float per) {
+    p = mod(p, per);
+    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+    return fract(sin(p) * 43758.5453);
+  }
+`
+
+const noiseFragment = /* glsl */ `
+  varying vec2 vUv;
+  ${HASH}
+  float grad(vec2 p, float per, float seed) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float v = 0.0;
+    for (int y = 0; y <= 1; y++) for (int x = 0; x <= 1; x++) {
+      vec2 o = vec2(float(x), float(y));
+      vec2 g = normalize(hash2(mod(i + o, per) + seed, 1e5) * 2.0 - 1.0 + 1e-4);
+      vec2 w = mix(1.0 - u, u, o);
+      v += w.x * w.y * dot(g, f - o);
+    }
+    return v;
+  }
+  float fbm(float seed) {
+    float v = 0.0, a = 1.0, per = 4.0;
+    for (int i = 0; i < 6; i++) { v += a * grad(vUv * per, per, seed + float(i) * 17.0); a *= 0.52; per *= 2.0; }
+    return clamp(v * 0.62 + 0.5, 0.0, 1.0);
+  }
+  void main() { gl_FragColor = vec4(fbm(3.0), fbm(151.0), fbm(307.0), fbm(463.0)); }
+`
+
+const foamFragment = /* glsl */ `
+  varying vec2 vUv;
+  ${HASH}
+  // Distance to the nearest wall between cells.
+  float walls(vec2 p, float per) {
+    vec2 i = floor(p), f = fract(p);
+    float a = 9.0, b = 9.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 o = vec2(float(x), float(y));
+      vec2 r = o + hash2(i + o, per) - f;
+      float d = length(r);
+      if (d < a) { b = a; a = d; } else if (d < b) b = d;
+    }
+    return b - a;
+  }
+  float soft(vec2 p, float per) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash2(i, per).x, hash2(i + vec2(1, 0), per).x, u.x),
+               mix(hash2(i + vec2(0, 1), per).x, hash2(i + vec2(1, 1), per).x, u.x), u.y);
+  }
+  void main() {
+    vec2 q = vUv + (vec2(soft(vUv * 8.0, 8.0), soft(vUv * 8.0 + 4.0, 8.0)) - 0.5) * 0.10
+                 + (vec2(soft(vUv * 24.0, 24.0), soft(vUv * 24.0 + 9.0, 24.0)) - 0.5) * 0.035;
+    float big = 1.0 - smoothstep(0.0, 0.42, walls(q * 7.0, 7.0));
+    float mid = 1.0 - smoothstep(0.0, 0.46, walls(q * 17.0, 17.0));
+    float small = 1.0 - smoothstep(0.0, 0.50, walls(q * 43.0, 43.0));
+    float clot = soft(vUv * 6.0, 6.0) * 0.5 + soft(vUv * 13.0, 13.0) * 0.3 + soft(vUv * 31.0, 31.0) * 0.2;
+    float lace = max(big, mid * 0.86) * 0.55 + small * 0.22 + clot * 0.38;
+    float bubble = 1.0 - smoothstep(0.1, 0.6, walls(vUv * 90.0, 90.0));
+    gl_FragColor = vec4(clamp(lace, 0.0, 1.0), bubble, clot, 1.0);
+  }
+`
+
+function bake(renderer, fragmentShader, size) {
+  const target = new THREE.WebGLRenderTarget(size, size, {
+    depthBuffer: false,
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
+    generateMipmaps: true,
+    anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+  })
+  const material = new THREE.ShaderMaterial({
+    vertexShader: bakeVertex,
+    fragmentShader,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  })
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material)
+  quad.frustumCulled = false
+  const scene = new THREE.Scene()
+  scene.add(quad)
+  const was = renderer.getRenderTarget()
+  renderer.setRenderTarget(target)
+  renderer.render(scene, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1))
+  renderer.setRenderTarget(was)
+  quad.geometry.dispose()
+  material.dispose()
+  return target
+}
+
+/**
+ * A square grid of integer points, `half` cells to a side from the middle.
+ * With `hole`, the part the next grid in always covers is left out — one row
+ * less than half of it, since the two snap to different spacings.
+ */
+function gridGeometry(half, hole, levels) {
+  const side = 2 * half + 1
+  const pos = new Float32Array(side * side * 3)
+  for (let j = 0, k = 0; j < side; j++) {
+    for (let i = 0; i < side; i++, k += 3) {
+      pos[k] = i - half
+      pos[k + 1] = j - half
+    }
+  }
+  const index = []
+  const lo = -half / 2 + 1
+  const hi = half / 2
+  for (let j = -half; j < half; j++) {
+    for (let i = -half; i < half; i++) {
+      if (hole && i >= lo && i < hi && j >= lo && j < hi) continue
+      const a = (j + half) * side + i + half
+      index.push(a, a + side, a + 1, a + 1, a + side, a + side + 1)
+    }
+  }
+  const geo = new THREE.InstancedBufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  geo.setAttribute('aLevel', new THREE.InstancedBufferAttribute(new Float32Array(levels), 1))
+  geo.setIndex(index)
+  geo.instanceCount = levels.length
+  return geo
+}
+
+/** Smallest grid cell, metres. A power of two, so that the wrap is seamless. */
+const CELL_M = 0.5
+/** How far the surface has to reach: past the horizon from any pattern height. */
+const REACH_M = 66000
+
 export class Ocean {
   /**
-   * @param {THREE.Vector3} sunDirection normalised, pointing at the sun
-   * @param {THREE.Color} fogColor linear-space fog colour
+   * @param {object} o
+   * @param {import('./Atmosphere.js').Atmosphere} o.atmosphere
+   * @param {THREE.WebGLRenderer} o.renderer
+   * @param {object} [o.quality] oceanSegments (cells across each grid),
+   *        oceanWaves (size of the wave transform), oceanLite (skip the costlier
+   *        touches)
    */
-  constructor(sunDirection, fogColor, quality = {}) {
+  constructor({ atmosphere, renderer, quality = {} }) {
     this.group = new THREE.Group()
     this.group.name = 'Ocean'
 
-    const TILE_SIZE_M = quality.oceanTileM ?? DEFAULT_TILE_SIZE_M
-    const TILE_SEGMENTS = quality.oceanSegments ?? DEFAULT_TILE_SEGMENTS
-    // The snap spacing has to be the quad size or the crests crawl under the
-    // aeroplane — so it is derived here rather than being a module constant,
-    // which is what made it wrong the first time this was parameterised.
-    this.quadM = TILE_SIZE_M / TILE_SEGMENTS
+    this.waves = new OceanWaves(renderer, { size: quality.oceanWaves ?? 256 })
+    this.wakes = new ShipWakes()
+    this.noise = bake(renderer, noiseFragment, 512)
+    this.foam = bake(renderer, foamFragment, 1024)
+    // Painted by the graphics card, so they go when the card's memory does, and
+    // without them there is no wake and not a whitecap on the sea.
+    this._canvas = renderer.domElement
+    this._onRestored = () => {
+      this.noise = bake(renderer, noiseFragment, 512)
+      this.foam = bake(renderer, foamFragment, 1024)
+      this.uniforms.uNoise.value = this.noise.texture
+      this.uniforms.uFoamTex.value = this.foam.texture
+    }
+    this._canvas?.addEventListener('webglcontextrestored', this._onRestored)
+    this.half = (quality.oceanSegments ?? 112) / 2
 
-    const geo = new THREE.PlaneGeometry(TILE_SIZE_M, TILE_SIZE_M, TILE_SEGMENTS, TILE_SEGMENTS)
-
+    const wind = ENV.WIND_FROM_DEG * DEG
     this.uniforms = {
-      uTime: { value: 0 },
-      uAmplitude: { value: 0.28 + ENV.SEA_STATE * 0.22 },
-      uOffset: { value: new THREE.Vector2() },
-      uSunDir: { value: sunDirection.clone().normalize() },
-      uDeepColor: { value: new THREE.Color(0x081b2a) },
-      uShallowColor: { value: new THREE.Color(0x0f3d52) },
-      uSkyColor: { value: new THREE.Color(0x6f9cbd) },
-      uFogColor: { value: fogColor.clone() },
-      uFogFar: { value: ENV.VISIBILITY_M },
-      uTileFadeStart: { value: TILE_SIZE_M * 0.30 },
-      uTileFadeEnd: { value: TILE_SIZE_M * 0.48 },
-      // Sea state 2 is a light breeze and scattered whitecaps — some, not many.
-      // The exponent is what makes state 3 look meaningfully rougher than 2
-      // rather than marginally so.
-      uFoam: { value: Math.pow(Math.max(ENV.SEA_STATE - 0.6, 0) / 3.4, 1.0) * 2.4 },
-      // Which way the foam streaks blow. "From 240" means toward 060.
-      uWindDir: {
-        value: new THREE.Vector2(
-          -Math.sin((ENV.WIND_FROM_DEG * Math.PI) / 180),
-          Math.cos((ENV.WIND_FROM_DEG * Math.PI) / 180),
-        ),
-      },
+      ...atmosphere.uniforms,
+      ...this.wakes.uniforms,
+      uCam: { value: new THREE.Vector2() },
+      uPatchAt: { value: PATCH_M.map(() => new THREE.Vector2()) },
+      uCell: { value: CELL_M },
+      uBase: { value: 0 },
+      uHalfGrid: { value: this.half },
+      uTexel: { value: new THREE.Vector2(PATCH_M[0] / this.waves.size, PATCH_M[1] / this.waves.size) },
+      uDisp0: this.waves.displacement[0],
+      uDisp1: this.waves.displacement[1],
+      uSlope0: this.waves.slope[0],
+      uSlope1: this.waves.slope[1],
+      uSlope2: this.waves.slope[2],
+      uNoise: { value: this.noise.texture },
+      uFoamTex: { value: this.foam.texture },
+      uWind: { value: new THREE.Vector2(-Math.sin(wind), Math.cos(wind)) },
+      uSkyLight: { value: 0.85 },
+      uHorizon: { value: 50000 },
     }
 
     this.material = new THREE.ShaderMaterial({
+      defines: { OCEAN_LITE: quality.oceanLite ? 'true' : 'false' },
       uniforms: this.uniforms,
       vertexShader,
       fragmentShader,
-      side: THREE.FrontSide,
     })
 
-    this.tile = new THREE.Mesh(geo, this.material)
-    this.tile.rotation.x = -Math.PI / 2
-    this.tile.frustumCulled = false
-    this.tile.renderOrder = -1
-    this.group.add(this.tile)
-
-    // Horizon filler. Flat, cheap, always beneath the tile.
-    const farGeo = new THREE.CircleGeometry(ENV.VISIBILITY_M * 2.4, 96)
-    // EXACTLY the colour the tile fades to. Any difference at all shows up as
-    // a ring on the sea where one ends and the other begins.
-    this.farMaterial = new THREE.MeshBasicMaterial({
-      color: fogColor.clone(),
-      fog: false,
-      depthWrite: true,
+    const levels = Array.from({ length: 16 }, (_, i) => i + 1)
+    this.meshes = [gridGeometry(this.half, false, [0]), gridGeometry(this.half, true, levels)].map((geo) => {
+      const m = new THREE.Mesh(geo, this.material)
+      m.frustumCulled = false
+      // After the ships and the aeroplane, which hide a good deal of it.
+      m.renderOrder = 5
+      this.group.add(m)
+      return m
     })
-    this.far = new THREE.Mesh(farGeo, this.farMaterial)
-    this.far.rotation.x = -Math.PI / 2
-    // BELOW the deepest wave trough, not a round number above it.
-    //
-    // The disc writes depth and draws first. At -1.2 m it sat 0.5 m ABOVE the
-    // deepest troughs the tile can make at sea state 2, so every trough that
-    // went deeper than the disc was behind it from the camera's point of view,
-    // failed the depth test, and was replaced by flat fog colour — pale holes
-    // punched into the near sea, worst on final where you are looking down the
-    // waves at a shallow angle and the deep troughs are the ones nearest you.
-    this.far.position.y = -(this.uniforms.uAmplitude.value * WAVE_AMP_SUM + 0.5)
-    this.far.frustumCulled = false
-    this.far.renderOrder = -2
-    this.group.add(this.far)
+    this._time = 0
   }
 
   /**
-   * @param {number} elapsed seconds
-   * @param {THREE.Vector3} cameraPosition
+   * @param {object} o
+   * @param {number} o.elapsed seconds
+   * @param {THREE.Camera} o.camera
+   * @param {import('../world/Carrier.js').Carrier} o.carrier
    */
-  update(elapsed, cameraPosition) {
-    this.uniforms.uTime.value = elapsed
+  update({ elapsed, camera, carrier }) {
+    const eye = camera.position
+    this._time = elapsed
+    if (carrier) this.wakes.update(carrier, eye)
 
-    const snapX = Math.round(cameraPosition.x / this.quadM) * this.quadM
-    const snapZ = Math.round(cameraPosition.z / this.quadM) * this.quadM
+    // The mesh rides with the camera and is told where in the world that is.
+    // Everything the shader handles is then a small number: at thirty
+    // kilometres from the origin a 32-bit float cannot tell two neighbouring
+    // ripples apart.
+    this.group.position.set(eye.x, 0, eye.z)
+    const wrap = (v, m) => ((v % m) + m) % m
+    this.uniforms.uCam.value.set(wrap(eye.x, WRAP_M), wrap(eye.z, WRAP_M))
+    PATCH_M.forEach((m, i) => {
+      const d = this.waves.drift[i]
+      this.uniforms.uPatchAt.value[i].set(wrap(eye.x + d.x, m), wrap(eye.z + d.y, m))
+    })
 
-    this.tile.position.set(snapX, 0, snapZ)
-    this.uniforms.uOffset.value.set(snapX, snapZ)
+    // From high up the finest grids are smaller than a pixel. Leave them out.
+    const height = Math.max(eye.y, 1)
+    const base = Math.max(0, Math.floor(Math.log2(height / 14)))
+    this.uniforms.uBase.value = base
+    const rings = Math.ceil(Math.log2(REACH_M / (CELL_M * 2 ** base * this.half)))
+    this.meshes[1].geometry.instanceCount = Math.min(16, Math.max(1, rings))
 
-    this.far.position.x = cameraPosition.x
-    this.far.position.z = cameraPosition.z
+    this.uniforms.uHorizon.value = Math.min(62000, FLAT_M + Math.sqrt(FLAT_M ** 2 + 2 * EARTH_R * height))
+  }
+
+  /**
+   * Work out this frame's waves. Separate from update() because it draws, and
+   * because a frame nobody will see does not need a sea.
+   */
+  simulate() {
+    this.waves.update(this._time)
   }
 
   dispose() {
-    this.tile.geometry.dispose()
+    this._canvas?.removeEventListener('webglcontextrestored', this._onRestored)
+    for (const m of this.meshes) m.geometry.dispose()
     this.material.dispose()
-    this.far.geometry.dispose()
-    this.farMaterial.dispose()
+    this.noise.dispose()
+    this.foam.dispose()
+    this.waves.dispose()
   }
 }

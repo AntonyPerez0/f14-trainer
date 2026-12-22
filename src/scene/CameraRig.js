@@ -2,6 +2,8 @@ import * as THREE from 'three'
 
 import { COCKPIT, ENV } from '../config/constants.js'
 import { DEG, damp } from '../util/units.js'
+import { LSO_EYE, LSO_ROLLOUT_EYE, TOWER_VANTAGES, deckToShip, towerVantage } from '../world/carrierLayout.js'
+import { onShip } from './ship/deckPose.js'
 import { headSwayM, setHead, stepHead } from './headLag.js'
 import {
   applyDrag,
@@ -33,6 +35,9 @@ import {
  * left it. See viewControl.js: the two orbital views move the camera, the four
  * fixed ones turn it and zoom a lens, and that is the only difference.
  */
+
+/** The PLAT camera: in the deck, on the angled centreline, short of the one wire. */
+const PLAT_AT = deckToShip(120, 0)
 
 export const VIEWS = {
   COCKPIT: 1,
@@ -92,6 +97,16 @@ export class CameraRig {
     /** Live seat height, seeded from the configured offset. */
     this.seatOffset = [...(COCKPIT.seatOffsetM ?? [0, 0, 0])]
     this._initialised = false
+
+    /** Which of the tower's two vantages is in use, and scratch for choosing. */
+    this._vantage = 'gallery'
+    this._ship = { x: 0, y: 0, z: 0 }
+    this._shipTarget = { fwd: 0, stbd: 0, up: 0 }
+
+    /** The LSO has stepped aft to watch the jet he has just caught. */
+    this._watching = false
+    /** The instruction card is across the top of the picture: see SceneRoot. */
+    this.shortScreen = false
   }
 
   setView(view) {
@@ -257,25 +272,70 @@ export class CameraRig {
   }
 
   _lso(aircraft, carrier, dt) {
-    carrier.lsoWorld(this._pos)
-    this._pos.y += 1.6
+    // Standing on the platform with the rest of the team, the wind screen
+    // behind him: eyes a man's height above the deck edge, not in a tower.
+    //
+    // Once it is over the wires the screen and the lens stand between him and
+    // the aeroplane, so he steps inboard and past them. A cut, as in the tower.
     aircraft.getEyeWorld(this._target)
+    const s = carrier.worldToShip(this._target, this._ship)
+    const watching = s.x > -290 && s.z < 40
+    if (watching !== this._watching) this.snap()
+    this._watching = watching
+    const eye = watching ? LSO_ROLLOUT_EYE : LSO_EYE
+    onShip(carrier, eye.fwd, eye.stbd, eye.up, this._pos)
+    this._keepDeckInFrame(2.5)
     // Narrow field by default: the LSO is reading a jet a thousand feet away.
     this._aimed(dt, 9)
   }
 
   _plat(aircraft, carrier, dt) {
-    // Buried on the angled deck centreline just forward of the wires, looking
-    // back down the groove.
-    carrier.deckToWorld(120, 0, 1.5, this._pos)
+    // Buried on the angled deck centreline short of the wires, looking back
+    // down the groove.
+    onShip(carrier, PLAT_AT.fwd, PLAT_AT.stbd, 1.5, this._pos)
     aircraft.getEyeWorld(this._target)
+    this._keepDeckInFrame(4)
     this._aimed(dt, 10)
   }
 
   _tower(aircraft, carrier, dt) {
-    carrier.shipToWorld(60, 88, 62, this._pos)
+    // Out on the gallery at the after corner of primary flight control. That
+    // sees everything from the groove round through the downwind to the bow,
+    // but it is on the inboard side, so for the seconds the jet spends to
+    // starboard of the island this moves to the roof of the bridge rather than
+    // looking at a wall. A cut, not a glide: gliding would go through the wall.
     aircraft.group.getWorldPosition(this._target)
+    const s = carrier.worldToShip(this._target, this._ship)
+    this._shipTarget.fwd = s.x
+    this._shipTarget.stbd = s.y
+    this._shipTarget.up = s.z
+    const where = towerVantage(this._shipTarget)
+    if (where !== this._vantage) this.snap()
+    this._vantage = where
+    const v = TOWER_VANTAGES[where]
+    onShip(carrier, v.fwd, v.stbd, v.up, this._pos)
+    this._keepDeckInFrame(8)
     this._aimed(dt, 7)
+  }
+
+  /**
+   * Aim a little under the aeroplane, so the picture has the ship in it.
+   *
+   * What these cameras teach is where the jet is RELATIVE TO THE DECK, and a
+   * jet dead centre of a long lens has nothing behind it but sky. It comes back
+   * to the middle of the frame as it comes down to deck level.
+   *
+   * @param {number} deg how far under, while the jet is above the horizon
+   */
+  _keepDeckInFrame(deg) {
+    // On a phone the instruction card is where this would put the aeroplane.
+    if (this.shortScreen) return
+    const dx = this._target.x - this._pos.x
+    const dz = this._target.z - this._pos.z
+    const flat = Math.hypot(dx, dz)
+    const below = Math.atan2(this._pos.y - this._target.y, flat) / DEG
+    const k = THREE.MathUtils.clamp(1 - below / (deg * 1.6), 0, 1)
+    this._target.y -= flat * Math.tan(deg * k * DEG)
   }
 
   /**
@@ -351,7 +411,10 @@ export class CameraRig {
    * it looks right.
    */
   adjustSeat(deltaM) {
-    this.seatOffset[1] = THREE.MathUtils.clamp(this.seatOffset[1] + deltaM, -1.6, 1.2)
+    // A real seat has stops. Much above these the eye is through the canopy,
+    // and much below them the ship is behind the panel.
+    const base = COCKPIT.seatOffsetM?.[1] ?? 0
+    this.seatOffset[1] = THREE.MathUtils.clamp(this.seatOffset[1] + deltaM, base - 0.09, base + 0.09)
     const rounded = this.seatOffset.map((v) => Math.round(v * 100) / 100)
     console.info(
       `[cockpit] seat ${rounded[1] >= 0 ? '+' : ''}${rounded[1].toFixed(2)} m — ` +

@@ -112,7 +112,7 @@ console.log('\n--- how hard each device is pushed ---')
     const s = TIER_SETTINGS[tier]
     console.log(
       `  ${name.padEnd(20)} ${tier.padEnd(7)} ` +
-        `${String(s.oceanSegments).padStart(3)}² wave tile, ` +
+        `${String(s.oceanSegments).padStart(3)}² sea grids, ` +
         `dpr <=${s.maxPixelRatio}, shadows ${s.shadows ? 'on' : 'off'}`,
     )
   }
@@ -140,10 +140,10 @@ console.log('\n--- the cheap tier is actually cheap ---')
   const hi = TIER_SETTINGS[TIER.HIGH]
   const lo = TIER_SETTINGS[TIER.LOW]
 
-  // The wave tile is the heaviest thing in the frame and its cost is the SQUARE
-  // of the segment count, which is the whole reason this knob is worth having.
+  // The sea is the heaviest thing in the frame and its cost is the SQUARE of the
+  // segment count, which is the whole reason this knob is worth having.
   const saving = 1 - (lo.oceanSegments / hi.oceanSegments) ** 2
-  truthy(saving > 0.7, `the wave tile drops ${(saving * 100).toFixed(0)}% of its triangles (want 70%+)`)
+  truthy(saving > 0.7, `the sea drops ${(saving * 100).toFixed(0)}% of its triangles (want 70%+)`)
 
   // Pixels are the other multiplier, and on a phone it is the bigger one: a
   // handset reports a ratio of 3, so "native" is nine times a 1x display.

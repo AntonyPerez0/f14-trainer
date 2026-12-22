@@ -421,23 +421,17 @@ export const AIRFRAME_MODEL = {
 
 export const COCKPIT = {
   /**
-   * Sit in the downloaded aeroplane rather than in a procedural stand-in.
+   * Which cockpit the pilot's seat is in.
    *
-   * The bohmerang model has a real cockpit inside it — canopy bow, glareshield,
-   * instrument panel, HUD combiner — and it is far better than anything that
-   * can be assembled out of primitives. So the cockpit view puts the camera at
-   * the design eye INSIDE that model and hides the procedural pit entirely.
+   * false: the one built in src/cockpit, at full size and to the millimetre,
+   * with instruments that work. The downloaded aeroplane supplies everything
+   * outside the glass, and its own small interior is put away while you sit
+   * there - it is a fine thing to see through the canopy from the tanker and a
+   * smear of pixels from a foot away.
    *
-   * Measured from the model's own geometry: near the centreline the canopy
-   * peaks at 1.42 m about 5.3 m aft of the nose, which is exactly where the
-   * auto-fit puts the design eye station, and the eye ends up 0.6 m below that
-   * peak. That is a pilot sitting in a cockpit, not a camera in a radome.
-   *
-   * Set to false to go back to the procedural cockpit — useful if you swap in
-   * a model with no interior, since an exterior-only mesh viewed from inside
-   * is just the world with a nose in front of it.
+   * true: sit in the model's interior instead.
    */
-  useModelInterior: true,
+  useModelInterior: false,
 
   /**
    * Seat adjustment, metres in the aircraft's own frame: right, up, forward is
@@ -486,21 +480,8 @@ export const COCKPIT = {
    */
   DESIGN_EYE_Y: 1.02,
   CANOPY_PEAK_Y: 1.55,
-  COAMING_Y: 0.95,
-
-  /**
-   * Procedural cockpit style, used only when useModelInterior is false or no
-   * model loaded.
-   *
-   * 'minimal' — coaming, panel and HUD only. Nothing above the sightline.
-   * 'framed'  — adds the canopy bow, windscreen cross-member and braces.
-   *
-   * Minimal is the default and it is a considered choice, not a shortcut. A
-   * procedurally-built canopy bow is a black tube 63 degrees wide sitting a
-   * metre from your eye; the real one carries rivets, wear, reflections and
-   * depth that make the eye read it as structure and look past it.
-   */
-  style: 'minimal',
+  /** The glareshield's crest: the line you look over. See cockpit/pitLayout.js. */
+  COAMING_Y: 0.978,
 
   /** Optional separate glTF cockpit, if you have one better than the airframe's. */
   gltfUrl: null,

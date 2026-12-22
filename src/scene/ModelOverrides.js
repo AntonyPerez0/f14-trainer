@@ -7,8 +7,16 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { AIRFRAME_MODEL, COCKPIT } from '../config/constants.js'
 import { autoFitAircraft, sampleInFrame } from './autoFit.js'
 import { findCockpits, seatEyeY } from './cockpitProbe.js'
+import { STANCE, rigAirframe } from './AirframeRig.js'
+import { AirframeSkin, glassMaterial } from './AirframeMaterial.js'
 import { DECK_SPOTS, PARKED_RADIUS_FT, clearanceFt, isUsableSpot } from '../world/deckSpots.js'
 import { DEG, FT_TO_M } from '../util/units.js'
+import { MeshBuilder } from './ship/MeshBuilder.js'
+import { buildFarJet } from './ship/farJet.js'
+import { thinGeometry } from './ship/thinGeometry.js'
+
+/** Beyond this a parked aeroplane is a few pixels, and is drawn as a paper dart. */
+const PARKED_FAR_M = 2600
 
 /**
  * Optional glTF model overrides.
@@ -31,7 +39,19 @@ import { DEG, FT_TO_M } from '../util/units.js'
  * plainer than you hoped.
  */
 export class ModelOverrides {
-  constructor() {
+  /**
+   * @param {object} [ctx]  what the better skin needs. Without a renderer the
+   *        model is drawn exactly as its author left it.
+   * @param {THREE.WebGLRenderer} [ctx.renderer]
+   * @param {object} [ctx.quality]
+   * @param {import('./Atmosphere.js').Atmosphere} [ctx.atmosphere]
+   */
+  constructor({ renderer = null, quality = {}, atmosphere = null } = {}) {
+    this.renderer = renderer
+    this.quality = quality
+    this.atmosphere = atmosphere
+    this.rig = null
+    this.skin = null
     this.loader = new GLTFLoader()
     this.cockpit = null
     this.airframe = null
@@ -128,6 +148,8 @@ export class ModelOverrides {
         o.castShadow = !interior
 
         // The airframe casts onto the deck and the sea but does not RECEIVE.
+        // This is for a model nobody has rigged; _bringToLife() turns it back on
+        // for the one that is, whose cockpit is not the one you sit in.
         //
         // That is not laziness about self-shadowing, it is the cockpit. The
         // camera sits inside this mesh, and the sun's shadow map covers a
@@ -167,7 +189,10 @@ export class ModelOverrides {
 
       // Read the model's own on/off variants before it goes into the scene, so
       // the very first frame draws the right one.
-      if (slot === 'airframe') this._findStateVariants(model)
+      if (slot === 'airframe') {
+        this._findStateVariants(model)
+        this._bringToLife(model)
+      }
 
       parent.add(model)
       this[slot] = model
@@ -222,6 +247,72 @@ export class ModelOverrides {
   }
 
   /**
+   * Hinges, paint and glass, for the one model this knows how to take apart.
+   *
+   * Any other file comes back from rigAirframe as null and is flown as it was
+   * delivered: static, but whole.
+   */
+  _bringToLife(model) {
+    if (!this.renderer) return
+    const t0 = performance.now()
+    const low = this.quality.post === false
+    this.rig = rigAirframe(model, { aoRays: low ? 16 : 30 })
+    if (!this.rig) {
+      this.notes.push('airframe is not the one the rig was measured from — flying it as a static model')
+      return
+    }
+    const t1 = performance.now()
+    this.skin = new AirframeSkin(this.renderer, this.quality, this.atmosphere)
+    this.skin.apply(this.rig.material)
+    this.rig.mesh.castShadow = true
+    this.rig.mesh.receiveShadow = true
+
+    let glass = null
+    model.traverse((o) => {
+      if (!o.isMesh || o.material?.name !== 'Glass') return
+      const old = o.material
+      glass ??= glassMaterial(old)
+      o.material = glass
+      o.castShadow = false
+      o.receiveShadow = false
+      o.renderOrder = 5
+      if (old !== glass) old.dispose()
+    })
+
+    // Parked jets are clones of this model, and a clone of a skeleton would be
+    // moved by the player's own switches. What gets cloned instead is one
+    // frozen copy: wings back, wheels down, everything in a single mesh.
+    model.clone = () => this._parkedCopy(model)
+    this.notes.push(`airframe rigged in ${(t1 - t0).toFixed(0)} ms, painted in ${(performance.now() - t1).toFixed(0)} ms`)
+  }
+
+  _parkedCopy(model) {
+    if (!this._parkedParts) {
+      const skin = this.skin.apply(this.rig.material.clone(), true)
+      this._parkedParts = { geometry: this.rig.bake({ sweepDeg: 68 }), skin }
+    }
+    const out = new THREE.Group()
+    out.name = 'parked airframe'
+    // Standing on all three wheels rather than flying level.
+    const sit = new THREE.Matrix4().makeRotationX(-STANCE.noseDown)
+    const foot = STANCE.contact.clone().applyMatrix4(sit)
+    sit.setPosition(STANCE.contact.clone().sub(foot))
+    model.updateMatrix()
+    sit.multiply(model.matrix).decompose(out.position, out.quaternion, out.scale)
+    const body = new THREE.Mesh(this._parkedParts.geometry, this._parkedParts.skin)
+    body.name = 'parked body'
+    body.matrixAutoUpdate = false
+    body.matrix.copy(this.rig.mesh.matrix)
+    body.castShadow = true
+    body.receiveShadow = true
+    out.add(body)
+    for (const child of model.children) {
+      if (child !== this.rig.mesh) out.add(child.clone(true))
+    }
+    return out
+  }
+
+  /**
    * Show the variant that matches what the aeroplane is actually doing.
    *
    * Binary, because the model has no in-between: there is a gear-up mesh and a
@@ -246,6 +337,7 @@ export class ModelOverrides {
   }
 
   applyState(s) {
+    if (this.rig && s) return this.rig.sync(s)
     if (!this.variants || !s) return
     const show = (part, on) => {
       const v = this.variants[part]
@@ -366,15 +458,18 @@ export class ModelOverrides {
   /**
    * Park the rest of the air wing.
    *
-   * Clones of the same model, which costs almost nothing — three.js clones
-   * share geometry and materials, so nine parked Tomcats are nine more draw
-   * calls rather than nine more meshes' worth of memory.
-   *
    * The spots come from src/world/deckSpots.js and every one of them is
    * checked against the landing area before it is used. That is not belt and
    * braces: two of the six-pack positions were originally FOUL — parked five
    * and twenty-three feet inside the strip the aeroplane lands on — and from
    * any camera angle in this simulator they looked completely fine.
+   *
+   * Nine full aeroplanes are 390,000 triangles, most of them spent on
+   * instrument bezels a quarter of a mile away. So what is drawn
+   * depends on how far off it is: the real model within a few wingspans, two
+   * successively thinned copies of it further out, and past a mile and a half a
+   * paper dart. Shadows are
+   * always thrown by the dart, which is what the shadow map can resolve anyway.
    *
    * @param {THREE.Object3D} deckGroup the carrier's own group, so the parked
    *        aircraft pitch, roll and heave with the ship
@@ -383,49 +478,67 @@ export class ModelOverrides {
     if (!this.airframe) return 0
 
     this.parked = []
+    this._parkedOwned = []
     let placed = 0
 
-    // How far the model hangs below its own origin.
+    // How far the tyres hang below the model's own origin.
     //
-    // Taken from the auto-fit, which measured it while the model was still
-    // unparented. Box3.setFromObject returns a WORLD-space box, and by the
-    // time this runs the airframe is a child of the flying aeroplane — eight
-    // hundred feet up at the initial. Measuring it here put every parked jet
-    // 240 metres below the deck, and the console cheerfully reported nine
-    // aircraft parked and clear of the landing area.
-    const dropM = this.fit?.box ? -this.fit.box.min.y : 2.47
+    // Measured on the gear itself, in the airframe's parent frame. The whole
+    // model's box is lower than the wheels — an arrestor hook hangs under it —
+    // and standing the aeroplane on its hook leaves the tyres off the deck.
+    const dropM = this._wheelDropM()
 
-    for (const spot of DECK_SPOTS) {
-      if (!isUsableSpot(spot)) {
-        const clearance = clearanceFt(spot.x, spot.y, PARKED_RADIUS_FT)
-        console.warn(
-          `[deck] refusing to park at "${spot.name}" — ` +
-            (clearance < 0
-              ? `${Math.abs(clearance).toFixed(0)} ft inside the landing area, which is a foul deck`
-              : 'its wheels are not on the flight deck'),
-        )
-        continue
-      }
+    // One template, wheels down whatever the flying aeroplane is doing:
+    // `clone()` copies `visible` as it stands.
+    const full = this.airframe.clone(true)
+    this._forceVariant(full, 'gear', true)
+    const thinned = (cellM, uvSteps) => {
+      const copy = full.clone(true)
+      copy.traverse((o) => {
+        if (!o.isMesh || !o.visible) return
+        const g = thinGeometry(o.geometry, cellM / this._worldScaleOf(o), uvSteps)
+        this._parkedOwned.push(g)
+        o.geometry = g
+      })
+      return copy
+    }
+    const levels = [
+      [full, 0],
+      [thinned(0.11, 14), 70],
+      [thinned(0.3, 5), 280],
+      [new THREE.Object3D(), PARKED_FAR_M],
+    ]
 
+    const dart = new MeshBuilder()
+    const caster = new MeshBuilder()
+    const usable = DECK_SPOTS.filter((spot) => {
+      if (isUsableSpot(spot)) return true
+      const clearance = clearanceFt(spot.x, spot.y, PARKED_RADIUS_FT)
+      console.warn(
+        `[deck] refusing to park at "${spot.name}" — ` +
+          (clearance < 0
+            ? `${Math.abs(clearance).toFixed(0)} ft inside the landing area, which is a foul deck`
+            : 'its wheels are not on the flight deck'),
+      )
+      return false
+    })
+
+    for (const spot of usable) {
       // A HOLDER, not the clone itself. The auto-fit lives in the model root's
       // own position, rotation and scale; writing a parking position straight
       // onto a clone overwrites the fit and the aeroplane arrives unscaled, at
       // the wrong height and facing whichever way its author left it.
-      const holder = new THREE.Group()
+      const holder = new THREE.LOD()
       holder.name = `parked ${spot.name}`
-      const clone = this.airframe.clone(true)
-      // Nine more aeroplanes in the sun's 2048-texel shadow map, every frame
-      // the carrier is in frustum — which is the whole groove and the trap.
-      // They are on a flat deck in the open; nothing they cast is worth that.
-      clone.traverse((o) => {
-        if (o.isMesh) o.castShadow = false
-      })
-      // Wheels down, always. `clone()` copies `visible` as it stands, so a jet
-      // cloned while the flying aeroplane happened to have its gear up is a
-      // parked Tomcat resting on its belly — and the deck park is placed once,
-      // at load, so it would stay that way for the whole session.
-      this._forceVariant(clone, 'gear', true)
-      holder.add(clone)
+      for (const [template, from] of levels) {
+        const jet = template.clone(true)
+        jet.traverse((o) => {
+          if (!o.isMesh) return
+          o.castShadow = false
+          o.frustumCulled = true
+        })
+        holder.addLevel(jet, from, 0.06)
+      }
 
       // Carrier group: +X starboard, +Y up, -Z forward. The spot list is in
       // the ship's own frame, where +X is forward and +Y is starboard.
@@ -434,10 +547,15 @@ export class ModelOverrides {
       // is measured positive to starboard.
       holder.rotation.y = -spot.headingDeg * DEG
 
+      dart.at(spot.y, 0, -spot.x, -spot.headingDeg, () => buildFarJet(dart))
+      caster.at(spot.y, 0, -spot.x, -spot.headingDeg, () => buildFarJet(caster, undefined, undefined, 0.97))
+
       deckGroup.add(holder)
       this.parked.push(holder)
       placed++
     }
+
+    this._parkFarAndShadows(deckGroup, dart, caster, usable)
 
     const tightest = Math.min(
       ...DECK_SPOTS.map((sp) => clearanceFt(sp.x, sp.y, PARKED_RADIUS_FT)).filter((c) => c < 400),
@@ -449,8 +567,111 @@ export class ModelOverrides {
     return placed
   }
 
+  /** The darts, the shadows they cast, and the dark under every belly. */
+  _parkFarAndShadows(deckGroup, dart, caster, spots) {
+    const far = new THREE.LOD()
+    far.name = 'parked far'
+    const farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 })
+    far.addLevel(new THREE.Object3D(), 0)
+    far.addLevel(new THREE.Mesh(dart.geometry(), farMat), PARKED_FAR_M, 0.02)
+
+    // Drawn into the shadow maps and nowhere else.
+    const ghost = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
+    const shadow = new THREE.Mesh(caster.geometry(), ghost)
+    shadow.name = 'parked shadows'
+    shadow.castShadow = true
+
+    // Contact shadow. Under an aeroplane a hundred feet long and four feet up
+    // there is no sky, and that dark pool is what puts it ON the deck — the
+    // sun's own shadow falls away to one side and cannot do it.
+    const size = 128
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const g = canvas.getContext('2d')
+    const blob = (x, y, rx, ry, a) => {
+      g.save()
+      g.translate(x * size, y * size)
+      g.scale(rx * size, ry * size)
+      const r = g.createRadialGradient(0, 0, 0, 0, 0, 1)
+      r.addColorStop(0, `rgba(0,0,0,${a})`)
+      r.addColorStop(0.45, `rgba(0,0,0,${a * 0.72})`)
+      r.addColorStop(1, 'rgba(0,0,0,0)')
+      g.fillStyle = r
+      g.fillRect(-1, -1, 2, 2)
+      g.restore()
+    }
+    // Nose up the sheet: forward fuselage, the engine boxes, the wings.
+    blob(0.5, 0.3, 0.08, 0.26, 0.6)
+    blob(0.5, 0.63, 0.2, 0.33, 0.85)
+    blob(0.5, 0.58, 0.46, 0.13, 0.38)
+    for (const [x, y] of [[0.375, 0.555], [0.625, 0.555], [0.5, 0.25]]) blob(x, y, 0.03, 0.035, 1)
+    const tex = new THREE.CanvasTexture(canvas)
+    const contactMat = new THREE.MeshBasicMaterial({
+      map: tex, color: 0x000000, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -2,
+    })
+    const plane = new THREE.PlaneGeometry(20.5, 20.5)
+    plane.rotateX(-Math.PI / 2)
+    const contact = new THREE.InstancedMesh(plane, contactMat, spots.length)
+    contact.name = 'parked contact'
+    contact.renderOrder = 1
+    const m = new THREE.Matrix4()
+    spots.forEach((p, i) => {
+      m.makeRotationY(-p.headingDeg * DEG)
+      m.setPosition(p.y * FT_TO_M, 0.012, -p.x * FT_TO_M)
+      contact.setMatrixAt(i, m)
+    })
+    contact.computeBoundingSphere()
+
+    // One more, for the aeroplane you are flying, once it is down.
+    const mine = new THREE.Mesh(plane, contactMat.clone())
+    mine.name = 'player contact'
+    mine.renderOrder = 1
+    mine.visible = false
+    this.playerContact = mine
+    this._parkedOwned.push(mine.material)
+
+    for (const o of [far, shadow, contact, mine]) {
+      deckGroup.add(o)
+      this.parked.push(o)
+    }
+    this._parkedOwned.push(far.levels[1].object.geometry, farMat, shadow.geometry, ghost, plane, contactMat, tex, contact)
+  }
+
+  /** Lowest point of the undercarriage below the airframe's own parent, metres. */
+  _wheelDropM() {
+    const up = this.airframe.parent
+    up?.updateWorldMatrix(true, true)
+    const toParent = up ? up.matrixWorld.clone().invert() : new THREE.Matrix4()
+    const v = new THREE.Vector3()
+    const m = new THREE.Matrix4()
+    let low = Infinity
+    this.airframe.traverse((o) => {
+      if (!o.isMesh) return
+      let named = null
+      for (let p = o; p && !named; p = p.parent) named = parseVariantName(p.name)
+      if (named?.part !== 'gear' || named.state !== 'on') return
+      m.multiplyMatrices(toParent, o.matrixWorld)
+      const pos = o.geometry.attributes.position
+      for (let i = 0; i < pos.count; i++) low = Math.min(low, v.fromBufferAttribute(pos, i).applyMatrix4(m).y)
+    })
+    if (Number.isFinite(low)) return -low
+    return this.fit?.box ? -this.fit.box.min.y : 2.47
+  }
+
+  /** Metres per model unit for this mesh, within the airframe. */
+  _worldScaleOf(o) {
+    let k = 1
+    for (let p = o; p; p = p.parent) k *= p.scale.x
+    return Math.abs(k) || 1
+  }
+
   dispose() {
     for (const model of [this.cockpit, this.airframe]) this._disposeModel(model)
+    this.rig?.dispose()
+    this.skin?.dispose()
+    this._parkedParts?.geometry.dispose()
+    this._parkedParts?.skin.dispose()
   }
 
   /**
@@ -461,6 +682,10 @@ export class ModelOverrides {
   unparkAll() {
     for (const holder of this.parked ?? []) holder.parent?.remove(holder)
     this.parked = []
+    this.playerContact = null
+    // The thinned copies, the darts and the contact shadows are not shared.
+    for (const o of this._parkedOwned ?? []) o.dispose()
+    this._parkedOwned = []
   }
 
   _disposeModel(root) {

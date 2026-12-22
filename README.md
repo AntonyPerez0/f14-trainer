@@ -227,11 +227,11 @@ every command the checklist will ever ask for is reachable.
 
 Three other things had to change:
 
-**Quality tiers.** The scene was built for a desktop GPU: a 240×240 wave tile is
-115,000 triangles evaluating six sine waves per vertex per frame, and a modern
-handset reports a pixel ratio of 3, so "native" resolution asks for nine times
-the pixels of a 1× display. A phone now gets a 96² tile (**84% fewer
-triangles**, since the cost is the square of that number), a 1.5 pixel-ratio
+**Quality tiers.** The scene was built for a desktop GPU: the sea alone
+is a quarter of a million triangles and a Fourier transform every frame, and a
+modern handset reports a pixel ratio of 3, so "native" resolution asks for nine times
+the pixels of a 1× display. A phone gets sea grids half as fine
+(**75% fewer triangles**, since the cost is the square of that number), a 1.5 pixel-ratio
 ceiling (**25% of the pixels**), and no shadow pass. `util/device.js` decides
 from pointer type, screen size, cores and memory — never from the user agent
 string, which gets a touchscreen laptop wrong in one direction and a tablet with
@@ -325,8 +325,10 @@ have sat on its belly for the whole session.
 
 ### The cockpit view
 
-You sit inside the downloaded model, not in a procedural stand-in — the same
-aeroplane you see from the chase view, with the camera at the pilot's eye.
+You sit in a cockpit built for this trainer (`src/cockpit`), full size and with
+working instruments; the downloaded model supplies everything outside the glass.
+Set `COCKPIT.useModelInterior` to `true` to sit in the model's own interior
+instead. Either way the camera is at the pilot's eye in the downloaded airframe.
 
 Finding that eye is less obvious than it sounds. A Tomcat has **two**
 cockpits, and the natural guess of "28% of the way back from the nose" lands
@@ -518,7 +520,10 @@ the clearest indication of base recovery course you have. The shape is not
 invented — a displacement hull leaves a *Kelvin wake*, with divergent arms at a
 half-angle of **19.47°**, and that angle is a constant regardless of the ship's
 speed or size, which is one of the more surprising results in naval
-hydrodynamics.
+hydrodynamics. The crests come from the ship's speed and the angle falls out of
+them. It is drawn by the sea's own shader rather than laid on top as a picture,
+so it sits in the waves, takes the light with them, and stays where it was made
+when the ship moves on.
 
 **The task group.** A plane guard destroyer astern to port and a cruiser out on
 the bow. They exist for scale: an empty ocean gives the eye nothing to measure
@@ -539,12 +544,13 @@ a timed approach, a controlled descent. The first version had cloud bases at
 271 ft, because a sprite's position is its centre and half its height hangs
 below it, which is a sky that contradicts the procedure the trainer teaches.
 
-**Whitecaps**, which form where a wave is both tall *and* steep. Keying on
-height alone paints a cap on every rounded swell and the sea turns to porridge.
-The steepness comes from the shaded normal rather than the vertex gradient,
-because the mesh quads are 29 m across and four of the six wave components are
-shorter than that — the vertex gradient is aliased, and whitecaps came out as
-29 m triangular facets.
+**The sea.** Tens of thousands of waves following a measured wind spectrum,
+added up by a Fourier transform on the graphics card, three patches deep
+(`OceanWaves.js`). Whitecaps form where a crest folds over itself, which at sea
+state 2 is not often. Slopes too fine for a distant pixel are not thrown away
+but turned into roughness, which is what gives the sun a proper glitter path
+instead of a field of sparks — and the horizon is where the Earth's curve puts
+it, half a degree below eye level at 800 ft.
 
 ---
 
@@ -554,7 +560,7 @@ shorter than that — the vertex gradient is aliased, and whitecaps came out as
 npm test
 ```
 
-Fifteen suites, none of which need a browser, a GPU or a graphics driver:
+Sixteen suites, none of which need a browser, a GPU or a graphics driver:
 
 - **`verify.mjs`** — XML well-formedness, JS syntax, every relative import
   resolves, the rail aerodynamics still agree with the flight model, every
@@ -580,8 +586,8 @@ Fifteen suites, none of which need a browser, a GPU or a graphics driver:
 - **`test-geometry.mjs`** — deck-frame round trips, ball and lineup signs, the
   landing area fitting inside the deck, wind over deck, hook-to-eye at approach
   attitude, and the practice-the-groove start landing on a centred ball
-- **`test-cockpit.mjs`** — casts 928 rays from the design eye through the
-  forward cone and asserts nothing solid is in the way. This exists because the
+- **`test-cockpit.mjs`** — casts 1160 rays from the design eye through the
+  forward cone, and 2331 more through the HUD glass, and asserts nothing solid is in the way. This exists because the
   first working build rendered a screen of grey with no world in it: the
   cockpit tub was a single box and the camera was inside it
 - **`test-visibility.mjs`** — the hand-over from the procedural jet to the
@@ -632,8 +638,11 @@ Fifteen suites, none of which need a browser, a GPU or a graphics driver:
   in this repository and then renders a black screen. It parses each stage and
   checks that everything it references is declared *in that stage*, since the
   vertex and fragment shaders share no scope; that every uniform is actually
-  supplied from JavaScript; and that the horizon disc is still positioned from
-  the wave amplitudes the shader really uses
+  supplied from JavaScript; and that the sky comes out blue, bright and white
+  in the places it should, from the same constants the shader uses
+- **`test-governor.mjs`** — the part that lowers the resolution when frames are
+  late and gives it back when they are not, and the pacing of the sky's first
+  drawing, both against a simulated clock
 
 Two more scripts are instruments rather than tests, and both are worth running
 when a number looks wrong:
@@ -716,17 +725,26 @@ src/
   world/
     Carrier.js      ship kinematics and the deck-frame geometry
     deckSpots.js    where the parked jets go, and the foul-line check
+    carrierLayout.js  island, catapults, elevators, crane, and where the deck cameras stand
     deckOutline.js  the flight deck as a polygon — "is this point on the ship"
     taskGroup.js    the screen: plane guard and cruiser
     cloudField.js   where the weather is, with no three.js attached
   scene/            Three.js: aircraft, carrier, ocean, sky, cameras
-    Wake.js         Kelvin wake and bow wave
+    Atmosphere.js   the sky, clouds and haze, and the light everything else is lit by
+    SkyDome.js      the sky as you see it
+    Ocean.js        the water; OceanWaves.js is the swell, Wake.js what ships do to it
+    SunShadows.js   sun shadows at several scales at once
+    PostPipeline.js the lens: bloom and the film curve in FilmCurve.js
+    FrameGovernor.js  gives up detail before it gives up frame rate
+    AirframeRig.js  hinges for the downloaded model: gear, flaps, sweep, hook
+    AirframeMaterial.js  its paint; Aircrew.js the two in it
+    AircraftEffects.js   vapour, burners and lamps
     headLag.js      the pilot's head, which is not bolted to the airframe
     viewControl.js  per-view look state, drag, zoom and near plane
     hullDetect.js   which parts of a downloaded model you see through
     stateVariants.js  gear up / gear down, read from the model's node names
-    Clouds.js       cumulus and cirrus sprites
     EscortModel.js  the escorts
+    ship/           hull, island, deck fittings, crew, lamps and steel, built in feet
   cockpit/          procedural cockpit and gauges
   hud/
     HUD.js          canvas HUD, ball, AoA indexer

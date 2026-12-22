@@ -27,6 +27,8 @@ import {
   isClearOfLandingArea,
   shipToDeck,
 } from '../src/world/deckSpots.js'
+import { CATAPULTS, CRASH_CRANE, ELEVATORS, ISLAND_BLOCKS } from '../src/world/carrierLayout.js'
+import { isOnFlightDeck } from '../src/world/deckOutline.js'
 import { ESCORTS, distanceFromGrooveFt } from '../src/world/taskGroup.js'
 import { CARRIER, PATTERN } from '../src/config/constants.js'
 import { NM_TO_FT } from '../src/util/units.js'
@@ -115,6 +117,40 @@ console.log('\n--- the spots are on the ship at all ---')
   // centreline aft of midships, because that is where the landing area is.
   const wrongSide = DECK_SPOTS.filter((s) => s.x < 0 && s.y < 0)
   truthy(wrongSide.length === 0, 'nothing is parked on the port quarter, where the wires are')
+}
+
+console.log('\n--- the ship itself keeps off the landing area ---')
+{
+  // The island was once drawn round two parked aeroplanes. Nothing overlaps
+  // anything now, and nothing solid at deck level is inside the foul line.
+  for (const [p, st, lo, , a, f] of ISLAND_BLOCKS) {
+    // A fin is 16 ft tall; above that the galleries may overhang.
+    if (lo > 20) continue
+    const c = Math.min(...[a, f].flatMap((x) => [clearanceFt(x, p), clearanceFt(x, st)]))
+    truthy(c > 0, `the island stands clear of the landing area (${c.toFixed(0)} ft)`)
+  }
+  const [p, st, , , a, f] = ISLAND_BLOCKS[0]
+  const hit = DECK_SPOTS.filter((s) => s.x > a - PARKED_HALF_SPAN_FT && s.x < f + PARKED_HALF_SPAN_FT && s.y > p - PARKED_HALF_SPAN_FT && s.y < st + PARKED_HALF_SPAN_FT)
+  truthy(hit.length === 0, `and no aeroplane is parked inside it${hit.length ? `: ${hit.map((s) => s.name)}` : ''}`)
+
+  // The crane's boom hung twelve feet over the foul line until this was here.
+  {
+    const { fwd, stbd, halfWidth, tail, boom, headingDeg } = CRASH_CRANE
+    truthy(headingDeg === 180, 'the crash crane lies fore and aft')
+    const corners = [fwd + tail, fwd - tail, fwd - boom].flatMap((x) => [clearanceFt(x, stbd - halfWidth), clearanceFt(x, stbd + halfWidth)])
+    truthy(Math.min(...corners) > 5, `and neither it nor its boom fouls the landing area (${Math.min(...corners).toFixed(0)} ft)`)
+    truthy(fwd + tail < a, 'and it is not parked in the island')
+    truthy([fwd + tail, fwd - boom].every((x) => isOnFlightDeck(x, stbd + halfWidth)), 'and it is all on the ship')
+  }
+
+  for (const cat of CATAPULTS) {
+    const [x, y] = cat.aft
+    truthy(isOnFlightDeck(x, y) && isOnFlightDeck(...cat.fwd), `catapult ${cat.name} is on the ship`)
+    if (!cat.jbdUp) continue
+    const c = Math.min(clearanceFt(x - 45, y - 18), clearanceFt(x - 45, y + 18))
+    truthy(c > 10, `its blast deflector is raised and clear of the landing area (${c.toFixed(0)} ft)`)
+  }
+  for (const e of ELEVATORS) truthy(e.fwd - e.aft > 70 && Math.sign(e.inner) === e.side, `elevator ${e.name} is on its own side`)
 }
 
 console.log('\n--- the foul-line check can actually fail ---')

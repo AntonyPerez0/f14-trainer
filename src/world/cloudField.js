@@ -3,7 +3,7 @@ import { FT_TO_M } from '../util/units.js'
 /**
  * Where the weather is, as plain numbers.
  *
- * Separated from `scene/Clouds.js` for the same reason `world/deckSpots.js` is
+ * Separated from `scene/Atmosphere.js` for the same reason `world/deckSpots.js` is
  * separated from `scene/CarrierModel.js`: the placement has properties that are
  * worth checking, the rendering needs a GPU, and there is no reason the first
  * should be hostage to the second. Nothing in here imports three.js.

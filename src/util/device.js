@@ -2,9 +2,9 @@
  * What is this running on, and how much can it carry?
  *
  * WHY THIS EXISTS
- * The scene was built for a desktop GPU and every number in it says so: a
- * 240x240 wave tile is 115,000 triangles evaluating six sine waves per vertex
- * every frame, shadows are on, and the renderer draws at up to twice the CSS
+ * The scene was built for a desktop GPU and every number in it says so: the sea
+ * alone is a quarter of a million triangles and a Fourier transform every
+ * frame, shadows are on, and the renderer draws at up to twice the CSS
  * resolution. On a laptop that is free. On a phone it is a slideshow that gets
  * hot, and the 3x device pixel ratio of a modern handset makes it four times
  * worse than the same scene on the same GPU at 1x.
@@ -28,34 +28,57 @@ export const TIER = {
 /**
  * Per-tier settings. These are the numbers the scene actually reads.
  *
- * `oceanSegments` is the one that matters most: the wave tile is the single
- * heaviest thing in the frame and its cost is the square of this number. 240 to
- * 96 is not a 60% saving, it is an 84% one.
+ * `oceanSegments` is how many cells across each of the sea's nested grids is,
+ * and its cost is the square of this number: halving it saves three quarters.
+ * `oceanWaves` is the size of the transform that makes the waves, which also
+ * goes as the square.
  */
 export const TIER_SETTINGS = {
   [TIER.LOW]: {
     maxPixelRatio: 1.5,
     shadows: false,
-    oceanSegments: 96,
+    oceanSegments: 56,
+    oceanWaves: 128,
+    oceanLite: true,
     cloudClumps: 10,
-    // A phone's screen is small enough that the far end of the wave tile is a
-    // couple of pixels wide. Shrinking it costs nothing visible and keeps the
-    // triangles that remain where they can be seen.
-    oceanTileM: 4200,
+    // The sky is a picture painted once at the start, so a phone gets the same
+    // one — only smaller, because its screen is.
+    skyWidth: 2048,
+    skySteps: 90,
+    skyTilesPerFrame: 1,
+    noiseSize: 64,
+    // Drawn straight to the screen: no bloom, no off-screen buffer.
+    post: false,
   },
   [TIER.MEDIUM]: {
-    maxPixelRatio: 2,
+    maxPixelRatio: 1.5,
     shadows: true,
-    oceanSegments: 160,
-    cloudClumps: 14,
-    oceanTileM: 5600,
+    shadowCascades: 2,
+    shadowMapSize: 2048,
+    oceanSegments: 80,
+    oceanWaves: 128,
+    cloudClumps: 16,
+    skyWidth: 3072,
+    skySteps: 120,
+    skyTilesPerFrame: 1,
+    noiseSize: 96,
+    post: true,
+    msaa: 4,
   },
   [TIER.HIGH]: {
     maxPixelRatio: 2,
     shadows: true,
-    oceanSegments: 240,
+    shadowCascades: 3,
+    shadowMapSize: 2048,
+    oceanSegments: 112,
+    oceanWaves: 256,
     cloudClumps: 20,
-    oceanTileM: 7000,
+    skyWidth: 4096,
+    skySteps: 150,
+    skyTilesPerFrame: 2,
+    noiseSize: 128,
+    post: true,
+    msaa: 4,
   },
 }
 
@@ -173,10 +196,22 @@ export function pickTier(env) {
   return TIER.HIGH
 }
 
+/**
+ * `?gfx=low`, `medium` or `high` overrides the guess.
+ *
+ * A machine that is guessed wrong in either direction is one query string away
+ * from right, and "it looks poor on mine" becomes a question with an answer.
+ */
+export function tierOverride(search = '') {
+  const m = /[?&]gfx=([a-z]+)/i.exec(search)
+  const v = m?.[1].toLowerCase()
+  return Object.values(TIER).includes(v) ? v : null
+}
+
 /** Everything the rest of the app wants to know, in one object. */
 export function detect(win = globalThis) {
   const env = readEnvironment(win)
-  const tier = pickTier(env)
+  const tier = tierOverride(win.location?.search ?? '') ?? pickTier(env)
   const forced = touchOverride(win.location?.search ?? '')
   return {
     env,

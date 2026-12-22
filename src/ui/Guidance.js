@@ -216,6 +216,8 @@ export class Guidance {
     if (sig === this._checklistSig) return
     this._checklistSig = sig
 
+    // The stylesheet keeps the card short where the ball is behind it.
+    document.body.dataset.leg = g.legId
     this.el.clLeg.textContent = g.legLabel
     this.el.clBrief.textContent = g.legBrief ?? ''
 

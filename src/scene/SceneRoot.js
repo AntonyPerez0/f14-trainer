@@ -1,15 +1,32 @@
 import * as THREE from 'three'
 
-import { COCKPIT, ENV } from '../config/constants.js'
+import { COCKPIT } from '../config/constants.js'
 import { CameraRig } from './CameraRig.js'
 import { CarrierModel } from './CarrierModel.js'
 import { F14Model } from './F14Model.js'
 import { Ocean } from './Ocean.js'
-import { SkyDome, sunDirectionFromEnv } from './SkyDome.js'
+import { SkyDome } from './SkyDome.js'
+import { Atmosphere } from './Atmosphere.js'
+import { PostPipeline } from './PostPipeline.js'
+import { FILM, installFilm } from './FilmCurve.js'
+import { SunShadows } from './SunShadows.js'
+import { FrameGovernor } from './FrameGovernor.js'
 import { Cockpit } from '../cockpit/Cockpit.js'
 import { ModelOverrides } from './ModelOverrides.js'
-import { Clouds } from './Clouds.js'
 import { EscortModel } from './EscortModel.js'
+import { AircraftEffects } from './AircraftEffects.js'
+import { Aircrew } from './Aircrew.js'
+import { HOOK_POINT, STANCE } from './AirframeRig.js'
+import { damp } from '../util/units.js'
+
+/** Tone-mapping exposure, by where the eye is. */
+const EXPOSURE = { outside: 0.92, cockpit: 1.02 }
+
+const UP = new THREE.Vector3(0, 1, 0)
+const RIGHT = new THREE.Vector3(1, 0, 0)
+const _at = new THREE.Vector3()
+const _tilt = new THREE.Quaternion()
+const _sit = new THREE.Quaternion()
 
 /**
  * Owns the renderer, the scene graph and every visual subsystem.
@@ -35,9 +52,12 @@ export class SceneRoot {
     this.canvas.className = 'webgl'
     container.appendChild(this.canvas)
 
+    // With the post pipeline the scene is multisampled in its own buffer, and
+    // asking for a multisampled canvas as well would pay for it twice.
+    const post = this.quality.post !== false
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: true,
+      antialias: !post,
       powerPreference: 'high-performance',
       stencil: false,
     })
@@ -45,63 +65,43 @@ export class SceneRoot {
     // resolution asks the GPU for nine times the pixels of a 1x display for a
     // screen you hold at arm's length. 1.5 is indistinguishable at that size
     // and four times cheaper than 3.
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.quality.maxPixelRatio ?? 2))
+    // resize() below applies it.
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.05
-    // Shadows are a whole extra pass over the scene from the sun's point of
-    // view, into a 2048 map. On a phone that is the difference between thirty
-    // frames and sixty, and what it buys is the aeroplane's shadow on a deck
-    // you are usually a mile from.
-    this.renderer.shadowMap.enabled = this.quality.shadows !== false
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    installFilm()
+    this.renderer.toneMapping = FILM
+    this.renderer.toneMappingExposure = EXPOSURE.outside
 
-    // ---- scene ----------------------------------------------------------
+    // ---- the air --------------------------------------------------------
+    // First, because everything else is lit by it. See Atmosphere.js.
     this.scene = new THREE.Scene()
-    this.sunDir = sunDirectionFromEnv()
+    this.atmosphere = new Atmosphere(this.renderer, this.quality)
+    this.sunDir = this.atmosphere.sunDir
+    this.scene.environment = this.atmosphere.environment
+    this.atmosphere.onEnvironment = (env) => {
+      this.scene.environment = env
+    }
+    if (!this.atmosphere.hdr) {
+      // Nothing to reflect on such a machine, but the shade still has to be blue.
+      this.fill = new THREE.HemisphereLight(new THREE.Color(0.9, 1.15, 1.6), new THREE.Color(0.22, 0.36, 0.46), 1)
+      this.scene.add(this.fill)
+    }
+    // The numbers in here are unused — patchFog() replaced the maths — but its
+    // presence is what switches haze on in the built-in materials.
+    this.scene.fog = new THREE.Fog(0xffffff, 1, 2)
 
-    this.sky = new SkyDome(this.sunDir)
+    // Bloom and the rest of the lens need a float buffer to draw into. A machine
+    // without one gets the phone's path: the same light, without the glow.
+    const usePost = post && this.atmosphere.hdr
+    this.sky = new SkyDome(this.atmosphere, !usePost)
     this.scene.add(this.sky.mesh)
 
-    const haze = this.sky.hazeColor
-    this.scene.fog = new THREE.Fog(haze, ENV.VISIBILITY_M * 0.28, ENV.VISIBILITY_M * 1.5)
-
-    this.ocean = new Ocean(this.sunDir, haze, this.quality)
+    this.ocean = new Ocean({ atmosphere: this.atmosphere, renderer: this.renderer, quality: this.quality })
     this.scene.add(this.ocean.group)
 
-    // Scattered cumulus with bases at 3,500 ft — above the CASE 1 minimum of
-    // 3,000, and above the whole pattern, so it is weather you fly under
-    // rather than through.
-    this.clouds = new Clouds(haze, this.quality)
-    this.scene.add(this.clouds.group)
-
-    // ---- lighting -------------------------------------------------------
-    this.sun = new THREE.DirectionalLight(0xfff3dd, 2.6)
-    this.sun.position.copy(this.sunDir).multiplyScalar(600)
-    this.sun.castShadow = true
-    this.sun.shadow.mapSize.set(2048, 2048)
-    this.sun.shadow.camera.near = 1
-    this.sun.shadow.camera.far = 1400
-    const s = 340
-    this.sun.shadow.camera.left = -s
-    this.sun.shadow.camera.right = s
-    this.sun.shadow.camera.top = s
-    this.sun.shadow.camera.bottom = -s
-    this.sun.shadow.bias = -0.0008
-    // Pushes the comparison along the surface normal rather than along the
-    // light, which is what actually kills acne on curved geometry at this
-    // texel size.
-    this.sun.shadow.normalBias = 0.06
-    this.scene.add(this.sun)
-    this.scene.add(this.sun.target)
-
-    // Sky/sea bounce. Without it the undersides of the jet and the deck edge
-    // go pure black and the whole scene reads as a night shot.
-    this.hemi = new THREE.HemisphereLight(0x9fc4de, 0x14384a, 1.05)
-    this.scene.add(this.hemi)
+    this.post = usePost ? new PostPipeline(this.renderer, { samples: this.quality.msaa ?? 4 }) : null
 
     // ---- content --------------------------------------------------------
-    this.carrierModel = new CarrierModel()
+    this.carrierModel = new CarrierModel(this.quality)
     this.scene.add(this.carrierModel.group)
     // The wake is a sibling of the hull, not a child of it: water does not
     // pitch with the ship.
@@ -115,15 +115,32 @@ export class SceneRoot {
     this.aircraft = new F14Model()
     this.scene.add(this.aircraft.group)
 
-    this.cockpit = new Cockpit()
+    this.cockpit = new Cockpit({ quality: this.quality, sunDir: this.sunDir, sunColor: this.atmosphere.sunColor })
     // The cockpit rides with the aircraft so it inherits attitude for free.
     this.aircraft.group.add(this.cockpit.group)
 
     this.rig = new CameraRig(container.clientWidth / Math.max(container.clientHeight, 1))
 
+    // ---- the sun ---------------------------------------------------------
+    // Its light, and its shadows at three scales at once: the canopy bow
+    // across your knees, the jet across the deck, the island across the ship.
+    this.sun = new SunShadows({
+      scene: this.scene,
+      camera: this.camera,
+      renderer: this.renderer,
+      sunDir: this.sunDir,
+      sunColor: this.atmosphere.sunColor,
+      quality: this.quality,
+    })
+    this.governor = new FrameGovernor(this)
+
     // Optional glTF cockpit. Loaded asynchronously and non-fatally: if it
     // arrives, the procedural one is hidden; if it does not, nothing changes.
-    this.models = new ModelOverrides()
+    this.models = new ModelOverrides({
+      renderer: this.renderer,
+      quality: this.quality,
+      atmosphere: this.atmosphere,
+    })
     this.modelsReady = this.models.load(this.aircraft.group).then(({ cockpitLoaded, airframeLoaded, notes }) => {
       this.gltfCockpit = cockpitLoaded
       this.gltfAirframe = airframeLoaded
@@ -136,10 +153,9 @@ export class SceneRoot {
         // the eye and the hook are what the whole recovery is measured from.
         this.aircraft.setProceduralVisible(false)
 
-        // And sit in the downloaded aeroplane rather than in a stand-in. The
-        // model has a real interior — canopy bow, glareshield, panel — so the
-        // procedural pit's geometry comes out and only its lights stay, which
-        // is the whole reason they can be hidden separately.
+        // The pilot's seat has a cockpit of its own, built for looking at from
+        // a foot away. The model's is a picture of one, right for every other
+        // camera, so the two change places as you climb in and out.
         this.useModelInterior = COCKPIT.useModelInterior && !cockpitLoaded
         if (this.useModelInterior) this.cockpit.setStructureVisible(false)
       }
@@ -148,11 +164,30 @@ export class SceneRoot {
       if (airframeLoaded) {
         this.models.parkOnDeck(this.carrierModel.group)
       }
+      // Vapour, burners, lamps and the two people, once there is an aeroplane
+      // to put them on.
+      if (airframeLoaded) {
+        this.effects = new AircraftEffects({
+          scene: this.scene,
+          aircraft: this.aircraft.group,
+          rig: this.models.rig,
+          heat: this.models.skin?.uniforms.uHeat,
+          atmosphere: this.atmosphere,
+          quality: this.quality,
+        })
+        this.crew = new Aircrew()
+        this.aircraft.group.add(this.crew.group)
+      }
+      // After the parked jets have been cloned, so that theirs stay in.
+      if (airframeLoaded && !this.useModelInterior) this._claimInterior()
+      this.sun.adopt(this.scene)
 
       for (const n of notes) console.info(`[models] ${n}`)
       return { cockpitLoaded, airframeLoaded, notes }
     })
 
+
+    this.sun.adopt(this.scene)
 
     this._onResize = () => this.resize()
     window.addEventListener('resize', this._onResize)
@@ -165,11 +200,49 @@ export class SceneRoot {
     return this.rig.camera
   }
 
+  /**
+   * Find the parts of the downloaded aeroplane that stand where the built
+   * cockpit stands: its canopy, its interior, its windscreen. They are drawn
+   * from outside and put away from inside.
+   */
+  _claimInterior() {
+    this._modelInterior = []
+    this._hollowed = []
+    const meshes = []
+    this.models.airframe?.traverse((o) => o.isMesh && meshes.push(o))
+    for (const o of meshes) {
+      const names = `${o.name} ${o.parent?.name ?? ''}`.toLowerCase()
+      if (/cockpit|canopy|instrglass|refuel/.test(names)) {
+        this._modelInterior.push(o)
+        if (/cockpit/.test(names)) this.cockpit.adoptAftPit(o)
+      } else {
+        const inside = this.cockpit.hollowOut(o)
+        if (inside) this._hollowed.push({ mesh: o, outside: o.geometry, inside })
+      }
+    }
+    this._insideWas = null
+  }
+
   resize() {
     const w = this.container.clientWidth || window.innerWidth
     const h = this.container.clientHeight || window.innerHeight
-    this.renderer.setSize(w, h, false)
     this.rig.setAspect(w / Math.max(h, 1))
+    // The same height at which the stylesheet moves the card to the top.
+    this.rig.shortScreen = h <= 560
+    // The window may have been dragged to another display since last time.
+    this._pixelRatio = Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio ?? 2)
+    const scale = this._pixelRatio * (this.renderScale ?? 1)
+    // With the post pipeline only the picture is made smaller, and the canvas
+    // keeps its size; without it the canvas is the picture. Resizing a canvas
+    // clears it, so not unless something has changed.
+    const canvasScale = this.post ? this._pixelRatio : scale
+    if (w !== this._w || h !== this._h || canvasScale !== this._canvasScale) {
+      this._w = w
+      this._h = h
+      this._canvasScale = canvasScale
+      this.renderer.setDrawingBufferSize(w, h, canvasScale)
+    }
+    this.post?.setSize(w * scale, h * scale)
   }
 
   /**
@@ -177,6 +250,9 @@ export class SceneRoot {
    * @param {import('../rails/RailsFlight.js').RailState} ctx.state
    * @param {import('../world/Carrier.js').Carrier} ctx.carrier
    * @param {number} ctx.dt
+   * @param {number} [ctx.worldDt]  how much of that the world moved on by: none
+   *        of it while paused or waiting for a switch
+   * @param {number} [ctx.wire]  which pendant the hook has, 1 to 4, or 0
    * @param {object} ctx.systems  configuration state for the cockpit switches
    * @param {number} ctx.ballNorm
    * @param {boolean} ctx.ballInRange
@@ -197,6 +273,10 @@ export class SceneRoot {
     this.carrierModel.sync(carrier)
     this.escorts.sync(carrier)
 
+    const worldDt = ctx.worldDt ?? dt
+    this._standOnDeck(state, carrier, dt)
+    this._arrest(state, ctx.wire ?? 0, worldDt)
+
     // Ball state.
     this.carrierModel.iflols.setBall(ctx.ballNorm ?? 0, ctx.ballInRange ?? false)
     this.carrierModel.iflols.setWaveoff(!!ctx.waveoff)
@@ -205,13 +285,16 @@ export class SceneRoot {
     // Camera before anything that depends on camera position.
     this.rig.update({ aircraft: this.aircraft, state, carrier, dt })
 
-    this.ocean.update(this.elapsed, this.camera.position)
-    this.clouds.update(this.camera.position)
+    this.effects?.update({ state, dt, worldDt, inside: this.rig.isCockpit, shipVelocity: carrier.velocity })
+    this.crew?.update(state, dt, this.rig.isCockpit)
+
+    this.atmosphere.update()
+    this.ocean.update({ elapsed: this.elapsed, dt, camera: this.camera, carrier, escorts: this.escorts })
     this.carrierModel.iflols.update(this.camera.position, dt)
 
-    // Keep the shadow frustum wrapped around the jet rather than the origin.
-    this.sun.target.position.copy(state.position)
-    this.sun.position.copy(state.position).addScaledVector(this.sunDir, 600)
+    // The eye opens up a little under a canopy.
+    const want = this.rig.isCockpit ? EXPOSURE.cockpit : EXPOSURE.outside
+    this.renderer.toneMappingExposure = want
 
     if (this.gltfCockpit && this.models?.cockpit) {
       this.models.cockpit.visible = this.rig.isCockpit
@@ -227,6 +310,11 @@ export class SceneRoot {
       // arrived, and for good if it never did.
       if (!this.gltfAirframe) this.aircraft.setProceduralVisible(!this.rig.isCockpit)
       this.cockpit.group.visible = this.rig.isCockpit
+      if (this._modelInterior && this._insideWas !== this.rig.isCockpit) {
+        this._insideWas = this.rig.isCockpit
+        for (const o of this._modelInterior) o.visible = !this._insideWas
+        for (const h of this._hollowed) h.mesh.geometry = this._insideWas ? h.inside : h.outside
+      }
       if (this.rig.isCockpit) this.cockpit.update(ctx)
     }
 
@@ -235,21 +323,85 @@ export class SceneRoot {
     this.sky.mesh.position.copy(this.camera.position)
   }
 
+  /**
+   * Put the wheels on the steel.
+   *
+   * Once it is down the flight model holds the aeroplane at the height of a deck
+   * that is not moving, and the deck that is drawn heaves, pitches and rolls
+   * under it: up to a foot and a half of daylight below the tyres. From the
+   * pilot's seat none of that can be seen and the eye must stay where the ball
+   * was flown from, so this is for the outside views only.
+   */
+  _standOnDeck(state, carrier, dt) {
+    const down = state.weightOnWheels && this.gltfAirframe && this.models.rig ? 1 : 0
+    this._stance = down ? damp(this._stance ?? 0, 1, 9, dt) : 0
+    const k = this._stance
+    const contact = this.models.playerContact
+    if (contact) contact.visible = k > 0.001 && !this.rig.isCockpit
+    if (k < 0.001 || this.rig.isCockpit) return
+    const jet = this.aircraft.group
+    // How the deck is tilted, with its heading taken out.
+    _tilt.setFromAxisAngle(UP, carrier.headingDeg * (Math.PI / 180)).premultiply(this.carrierModel.group.quaternion)
+    _sit.setFromAxisAngle(RIGHT, -STANCE.noseDown)
+    _tilt.multiply(jet.quaternion).multiply(_sit)
+    jet.quaternion.slerp(_tilt, k)
+    // The deck under the main wheels, wherever it has got to.
+    const deckY = state.position.y - (state.aglFt ?? 0) * 0.3048 - carrier.position.y
+    _at.copy(jet.position).sub(this.carrierModel.group.position)
+    _tilt.copy(this.carrierModel.group.quaternion).invert()
+    _at.applyQuaternion(_tilt).setY(deckY).applyQuaternion(this.carrierModel.group.quaternion)
+    const steel = _at.y + this.carrierModel.group.position.y
+    const wheel = _at.copy(STANCE.contact).applyQuaternion(jet.quaternion).y
+    jet.position.y += (steel - wheel - jet.position.y) * k
+
+    // The dark under the belly, the same as the parked ones have.
+    if (contact) {
+      contact.material.opacity = k
+      _tilt.copy(this.carrierModel.group.quaternion).invert()
+      _at.copy(jet.position).sub(this.carrierModel.group.position).applyQuaternion(_tilt)
+      contact.position.set(_at.x, 0.012, _at.z)
+      _at.set(0, 0, -1).applyQuaternion(jet.quaternion).applyQuaternion(_tilt)
+      contact.rotation.y = Math.atan2(-_at.x, -_at.z)
+    }
+  }
+
+  /** The hook, and the wire on the end of it. */
+  _arrest(state, wire, dt) {
+    const rig = this.gltfAirframe ? this.models.rig : null
+    const on = wire && rig && state.weightOnWheels && (state.hookNorm ?? 0) > 0.9
+    if (on) {
+      this.aircraft.group.updateMatrixWorld()
+      rig.follow('hook', _at.copy(HOOK_POINT), _at).applyMatrix4(this.aircraft.group.matrixWorld)
+      this.carrierModel.group.worldToLocal(_at)
+    }
+    this.carrierModel.gear.update(wire, on ? _at : null, dt)
+  }
+
   render() {
-    this.renderer.render(this.scene, this.camera)
+    this.governor.tick()
+    this.camera.updateMatrixWorld()
+    this.sun.update()
+    this.ocean.simulate()
+    if (this.post) this.post.render(this.scene, this.camera, this.sunDir, !this.rig.isCockpit)
+    else this.renderer.render(this.scene, this.camera)
   }
 
   dispose() {
     window.removeEventListener('resize', this._onResize)
     this.ocean.dispose()
-    this.clouds.dispose()
     this.escorts.dispose()
     this.sky.dispose()
+    this.sun.dispose()
+    this.post?.dispose()
+    this.atmosphere.dispose()
     // Before the carrier disposes its own group: the parked aircraft are
     // clones living in it, and clone() SHARES geometry and materials, so a
     // traverse-and-dispose there would free the buffers the player's own
     // aeroplane is still using.
     this.models?.unparkAll()
+    this.effects?.dispose()
+    this.crew?.dispose()
+    for (const h of this._hollowed ?? []) h.mesh.geometry = h.outside
     this.carrierModel.dispose()
     this.aircraft.dispose()
     this.cockpit.dispose()

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 
+import { HUD_GLASS_CENTRE } from '../cockpit/pitLayout.js'
 import { AIRCRAFT, CARRIER, PATTERN } from '../config/constants.js'
 import { DEG, clamp, pad, wrapDeg360 } from '../util/units.js'
 import {
@@ -44,7 +45,7 @@ import {
 const GREEN = '#3dff9a'
 const AMBER = '#ffb02e'
 const RED = '#ff4d4d'
-const DIM = 'rgba(61,255,154,0.45)'
+const DIM = 'rgba(61,255,154,0.72)'
 
 export class HUD {
   constructor(container) {
@@ -104,7 +105,6 @@ export class HUD {
     // Too small a window for the desktop arrangement. The same two numbers as
     // the stylesheet's small-screen query.
     this._compact = this.w <= 900 || this.h <= 560
-    this._glass = null
 
     // Vector3.project() reads camera.matrixWorldInverse, which is normally
     // only refreshed inside WebGLRenderer.render(). In the cockpit view the
@@ -140,7 +140,8 @@ export class HUD {
     // underneath the key list and the model credit. What survives is what only
     // this canvas has: the combiner, the AoA indexer and the ball.
     if (state.gearNorm > 0.5) {
-      if (!state.weightOnWheels) this._indexer(g, state, cockpit)
+      // Not in the cockpit, which has the real unit on its bow.
+      if (!state.weightOnWheels && !cockpit) this._indexer(g, state)
       if (approach) this._approachBlock(g, approach)
     }
   }
@@ -163,11 +164,14 @@ export class HUD {
     // The glass hangs BELOW the boresight — see HUD_BORESIGHT_BIAS. Symbology
     // painted on the plate is laid out about this centre; conformal symbology
     // stays where the world puts it.
-    const cx = bore.x
-    const cy = bore.y + rect.centreDy
+    //
+    // The plate is half a metre from the pilot's eyes, not at infinity, so it is
+    // projected as the piece of glass it is: raise the seat and the glass goes
+    // down the screen while the symbology on it stays on the horizon.
+    const glass = this._glassCentre(camera, state)
+    const cx = glass ? glass.x : bore.x
+    const cy = glass ? glass.y : bore.y + rect.centreDy
     if (!combinerOnScreen(cx, cy, rect, this.w, this.h)) return
-    // Where the glass ended up, so the indexer can be mounted next to it.
-    this._glass = { cx, cy, ...rect }
 
     g.save()
     // Everything from here is trimmed by the edge of the glass. This is what
@@ -197,7 +201,7 @@ export class HUD {
     g.beginPath()
     g.rect(cx - rect.halfW, cy - rect.halfH * 0.6, rect.halfW * 2, rect.halfH * 1.6)
     g.clip()
-    this._pitchLadder(g, camera, state, 3.2)
+    this._pitchLadder(g, camera, state, 3.2, Math.min(46, rect.halfW * 0.35))
     g.restore()
     this._velocityVector(g, camera, state, { cx, cy, ...rect, scale })
 
@@ -234,7 +238,7 @@ export class HUD {
    *        degree bar is wider than the combiner is and its labels land on top
    *        of the airspeed.
    */
-  _pitchLadder(g, camera, state, halfWidthDeg = 6) {
+  _pitchLadder(g, camera, state, halfWidthDeg = 6, gapPx = 46) {
     const hdg = state.headingDeg * DEG
     const north = -Math.cos(hdg)
     const east = Math.sin(hdg)
@@ -272,12 +276,16 @@ export class HUD {
 
       if (pitch === 0) {
         // Horizon with a gap in the middle for the flight path marker.
-        const mx = (a.x + b.x) / 2
-        const my = (a.y + b.y) / 2
+        // Cut ALONG the line: cut across the screen instead, the two halves
+        // part company as soon as there is any bank on.
+        const mid = this._projectDir(camera, dirAt(0, 0))
+        const L = Math.hypot(b.x - a.x, b.y - a.y) || 1
+        const ux = ((b.x - a.x) / L) * gapPx
+        const uy = ((b.y - a.y) / L) * gapPx
         g.beginPath()
         g.moveTo(a.x, a.y)
-        g.lineTo(mx - 46, my - (my - a.y) * 0.0)
-        g.moveTo(mx + 46, my)
+        g.lineTo(mid.x - ux, mid.y - uy)
+        g.moveTo(mid.x + ux, mid.y + uy)
         g.lineTo(b.x, b.y)
         g.stroke()
       } else {
@@ -568,67 +576,58 @@ export class HUD {
     g.font = `600 ${s(13).toFixed(1)}px ui-monospace, monospace`
   }
 
-  /**
-   * The three indexer lamps.
-   *
-   * NOT HUD symbology, and deliberately not drawn on the glass. On an F-14 the
-   * approach indexer is a separate three-lamp unit mounted on the canopy bow up
-   * and to the LEFT of the combiner, exactly so that it is in peripheral vision
-   * while you are looking through the HUD at the ball. Moving it inside the
-   * twenty degree circle would be inventing an instrument the aeroplane does
-   * not have, and crowding the one it does.
-   */
+  /** Where the middle of the combiner glass is on screen, or null behind you. */
+  _glassCentre(camera, state) {
+    if (!state.position || !state.quaternion) return null
+    const p = (this._glassAt ??= new THREE.Vector3())
+    p.set(...HUD_GLASS_CENTRE).applyQuaternion(state.quaternion).add(state.position)
+    p.applyMatrix4(camera.matrixWorldInverse)
+    if (p.z > -0.05) return null
+    p.applyMatrix4(camera.projectionMatrix)
+    return { x: (p.x * 0.5 + 0.5) * this.w, y: (-p.y * 0.5 + 0.5) * this.h }
+  }
+
   /** How far out the external tapes go: clear of the panels either side. */
   _tapeOffset() {
     return Math.min(this.w * 0.28, this.w / 2 - (this.w < 1200 ? 250 : 340))
   }
 
-  _indexer(g, state, cockpit = false) {
-    // Mounted RELATIVE TO THE GLASS, not at a fraction of the window.
-    //
-    // A fraction of the window leaves it stranded halfway across the sky the
-    // moment the combiner is a small circle rather than the whole screen — and
-    // it stops tracking when the pilot looks around, so the lamps sit still
-    // while the HUD they belong beside slides away. The real unit is bolted to
-    // the canopy bow a few inches up and left of the combiner, and it goes
-    // where the combiner goes.
-    const glass = cockpit ? this._glass : null
-    // In the external view it sits outboard of the airspeed tape, which moved
-    // outboard itself when the layout was rebalanced for the glass — at the old
-    // 0.30 the lamps ended up drawn straight through the airspeed readout.
-    // On a small screen there is no tape to sit beside, so it goes by the ball.
-    const x = glass
-      ? glass.cx - glass.halfW * 1.2
-      : this._compact ? panelEdges().left + 132 : this.w / 2 - this._tapeOffset() + 34
-    const y = glass
-      ? glass.cy - glass.halfH * 0.78
-      : this._compact ? this.h - 160 : this.h / 2
-    // The lamps scale with the glass for the same reason the symbology does.
-    const k = glass ? clamp(glass.halfH / 150, 0.72, 1.25) : 1
-    const u = (n) => n * k
+  /**
+   * The three angle-of-attack lamps, for the views from outside.
+   *
+   * NOT HUD symbology. On an F-14 the approach indexer is a separate unit on
+   * the canopy bow, up and to the LEFT of the combiner, so that it is in the
+   * corner of your eye while you look through the glass at the ball. The
+   * cockpit has one, in cockpit/instruments.js.
+   */
+  _indexer(g, state) {
+    // Outboard of the airspeed tape. On a small screen there is no tape to sit
+    // beside, so it goes by the ball.
+    const x = this._compact ? panelEdges().left + 132 : this.w / 2 - this._tapeOffset() + 34
+    const y = this._compact ? this.h - 160 : this.h / 2
     const err = state.aoaUnits - AIRCRAFT.ONSPEED_AOA_UNITS
     const onSpeed = Math.abs(err) <= AIRCRAFT.AOA_DONUT_BAND
 
     // Each chevron points the way the nose has to go. Slow is the top lamp,
     // pointing down; fast is the bottom one, pointing up.
-    g.lineWidth = 2.4 * k
+    g.lineWidth = 2.4
     g.strokeStyle = err > AIRCRAFT.AOA_DONUT_BAND * 0.6 ? '#22ff55' : 'rgba(34,255,85,0.15)'
     g.beginPath()
-    g.moveTo(x - u(9), y - u(30))
-    g.lineTo(x, y - u(20))
-    g.lineTo(x + u(9), y - u(30))
+    g.moveTo(x - 9, y - 30)
+    g.lineTo(x, y - 20)
+    g.lineTo(x + 9, y - 30)
     g.stroke()
 
     g.strokeStyle = onSpeed ? AMBER : 'rgba(255,176,46,0.15)'
     g.beginPath()
-    g.arc(x, y, u(9), 0, Math.PI * 2)
+    g.arc(x, y, 9, 0, Math.PI * 2)
     g.stroke()
 
     g.strokeStyle = err < -AIRCRAFT.AOA_DONUT_BAND * 0.6 ? RED : 'rgba(255,59,48,0.15)'
     g.beginPath()
-    g.moveTo(x - u(9), y + u(30))
-    g.lineTo(x, y + u(20))
-    g.lineTo(x + u(9), y + u(30))
+    g.moveTo(x - 9, y + 30)
+    g.lineTo(x, y + 20)
+    g.lineTo(x + 9, y + 30)
     g.stroke()
   }
 

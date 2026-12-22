@@ -42,6 +42,8 @@
       canvas.hud {
         position: absolute; inset: 0; display: block;
         width: 100%; height: 100%; pointer-events: none;
+        /* A dark edge round every line, or green on a sunlit cloud disappears. */
+        filter: drop-shadow(0 0 1px rgba(0,22,14,0.95)) drop-shadow(0 0 3px rgba(0,22,14,0.65));
       }
 
       /* ================= boot ================= */
@@ -662,6 +664,11 @@
         max-width: max(258px, calc(50vw - 344px));
       }
       #credits.show { display: block; }
+      /* In the groove on a laptop the full card stands in front of the ship and
+         the ball, and the ball is the whole of what there is to look at. */
+      @media (max-height: 820px) {
+        body[data-leg="GROOVE"] #now .why, body[data-leg="GROOVE"] #now .next { display: none; }
+      }
       /* And when the card moves to the top, the bottom corner is free again. */
       @media (max-width: 900px), (max-height: 560px) {
         #credits { max-width: min(400px, 50vw); top: auto; bottom: 12px; }

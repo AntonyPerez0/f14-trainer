@@ -762,7 +762,7 @@ export class F14Model {
     // ---- approach indexer light ----------------------------------------
     const err = s.aoaUnits - AIRCRAFT.ONSPEED_AOA_UNITS
     const color =
-      Math.abs(err) <= AIRCRAFT.AOA_DONUT_BAND ? 0xffb02e : err > 0 ? 0xff3b30 : 0x22ff55
+      Math.abs(err) <= AIRCRAFT.AOA_DONUT_BAND ? 0xffb02e : err > 0 ? 0x22ff55 : 0xff3b30
     this.approachLight.material.color.setHex(color)
     // Same trap as the burners, and a worse one to look at: an orange ball
     // hanging where the nose gear door used to be, dead centre of the chase

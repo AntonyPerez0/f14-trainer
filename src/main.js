@@ -78,6 +78,13 @@ let debriefShown = false
  *  RESET                                                                *
  * ===================================================================== */
 
+/** Move it, and say where it got to: against the stop, nowhere. */
+function moveSeat(by) {
+  const was = scene.rig.seatOffset[1]
+  const now = scene.rig.adjustSeat(by)
+  return Math.abs(scene.rig.seatOffset[1] - was) < 0.001 ? 'SEAT AT THE STOP' : `SEAT ${now.toFixed(2)} m`
+}
+
 function restart(fromLeg = 'INITIAL') {
   // R while paused has to un-pause. Otherwise the pattern goes back to the
   // initial, says so, and then sits there frozen looking broken.
@@ -166,9 +173,7 @@ function onPress(id) {
     case 'seatUp':
     case 'seatDown':
       if (!scene.rig.isCockpit) return guidance.toast('SEAT — COCKPIT VIEW ONLY', 1.4, true)
-      return guidance.toast(
-        `SEAT ${scene.rig.adjustSeat(id === 'seatUp' ? 0.03 : -0.03).toFixed(2)} m`,
-      )
+      return guidance.toast(moveSeat(id === 'seatUp' ? 0.03 : -0.03))
     case 'restart': return restart('INITIAL')
     case 'startGroove': return restart('GROOVE')
     case 'help': return guidance.toggleHelp()
@@ -278,6 +283,8 @@ function frame(now) {
     state: rails.state,
     carrier,
     dt,
+    worldDt: paused || suspended() ? 0 : dt * trainer.timeScale,
+    wire: rails.wire,
     systems,
     // The stick in the cockpit is not yours, but it should still move — a
     // control column sitting dead centre through a 60 degree break is the
