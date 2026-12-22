@@ -21,15 +21,19 @@
 
 import {
   CONTROL,
+  GLANCE,
   VIEW_SETUP,
   applyDrag,
   applyZoom,
+  between,
   makeAllViewStates,
+  makeGlance,
   orbitOffset,
   recentre,
   wrapPi,
 } from '../src/scene/viewControl.js'
 import { AIRCRAFT, CARRIER, COCKPIT, PATTERN, TARGET_TOUCHDOWN_FT } from '../src/config/constants.js'
+import { PANEL, VIEW_EYE_M } from '../src/cockpit/pitLayout.js'
 import {
   ISLAND_BLOCKS,
   LSO_EYE,
@@ -207,12 +211,57 @@ console.log('\n--- each view remembers where you left it ---')
   truthy(views.chase.yaw === 0, 'and leaves the chase view alone')
 
   recentre(views.cockpit)
-  truthy(views.cockpit.yaw === 0 && views.cockpit.pitch === 0, 'and Num 5 puts it back')
+  truthy(views.cockpit.yaw === 0 && views.cockpit.pitch === VIEW_SETUP.cockpit.pitch, 'and Num 5 puts it back')
 
   // Recentring one view must not reset the others either.
   applyDrag(views.lso, 100, 0)
   recentre(views.tower)
   truthy(views.lso.yaw !== 0, 'recentring the tower does not recentre the LSO')
+}
+
+console.log('\n--- the dials are in the picture, and so is the ship ---')
+{
+  // The HUD has no airspeed and no altitude on it, because the aeroplane's does
+  // not. So the two dials have to be in the frame, without touching anything.
+  const DEG = Math.PI / 180
+  const tilt = PANEL.tiltDeg * DEG
+  /** Degrees below the nose of a point on the instrument panel, in its own mm. */
+  const below = (xMm, yMm) => {
+    const x = PANEL.origin[0] + xMm / 1000 - VIEW_EYE_M.x
+    const y = PANEL.origin[1] + (yMm / 1000) * Math.cos(tilt) - VIEW_EYE_M.y
+    const z = PANEL.origin[2] - (yMm / 1000) * Math.sin(tilt) - VIEW_EYE_M.z
+    return Math.atan2(-y, Math.hypot(x, z)) / DEG
+  }
+  const aoaTop = below(-180, -12)
+  const altimeterFoot = below(-175, -249 - 38)
+  // Where the wheels are going to meet the deck, on speed and on the slope.
+  const SHIP = 7.8 + CARRIER.GLIDESLOPE_DEG
+  console.log(`  AoA tape from ${aoaTop.toFixed(1)}, altimeter down to ${altimeterFoot.toFixed(1)}, the deck at ${SHIP.toFixed(1)} deg below the nose`)
+
+  const frame = (look) => [-look.pitch / DEG - look.fov / 2, -look.pitch / DEG + look.fov / 2]
+  const out = makeAllViewStates().cockpit
+  const [top, foot] = frame(out)
+  truthy(foot > altimeterFoot, `looking out, the picture reaches ${foot.toFixed(0)} deg down: the whole altimeter`)
+  truthy(Math.abs(SHIP + out.pitch / DEG) < 5, 'and the ship is in the middle of it')
+  truthy(top < -15, `with ${(-top).toFixed(0)} deg of sky, for the break`)
+
+  const down = makeGlance(out)
+  const [gTop, gFoot] = frame(down)
+  const middle = (aoaTop + altimeterFoot) / 2
+  truthy(Math.abs(middle + down.pitch / DEG) < 6, 'a glance down puts them in the middle')
+  truthy(gTop < SHIP - 6, 'and does not lose the ship off the top')
+  // The big button on a phone has the last seventh of the screen.
+  truthy(gFoot - 8 > altimeterFoot, 'nor the altimeter behind the big button')
+
+  // The glance is its own look, so a drag while you are down there does not
+  // move the place you come back to.
+  const was = { ...out }
+  applyDrag(down, 200, -90)
+  applyZoom(down, -200)
+  const back = between(out, down, 0)
+  truthy(back.pitch === was.pitch && back.yaw === was.yaw && back.fov === was.fov, 'coming up again is exactly where you were')
+  truthy(makeGlance({ ...out, fov: 36 }).fov === 36 && down.near === out.near, 'and a glance never zooms you out')
+  truthy(between(out, makeGlance(out), 1).pitch === GLANCE.pitch, 'all the way down is all the way down')
 }
 
 console.log('\n--- limits hold ---')

@@ -24,7 +24,7 @@ import {
   pickTier,
   touchOverride,
 } from '../src/util/device.js'
-import { HELD, PAD, TOUCH_BINDS, VIEWS } from '../src/input/TouchControls.js'
+import { GLANCE, HELD, PAD, TOUCH_BINDS, VIEWS } from '../src/input/TouchControls.js'
 import { BINDS } from '../src/input/DcsKeymap.js'
 import { STEPS } from '../src/procedures/steps.js'
 
@@ -177,6 +177,11 @@ console.log('\n--- every on-screen button presses something real ---')
     if (BINDS[bind]?.held) bad(`"${bind}" is a held binding but is on the tap pad`)
   }
   ok('and no held binding is on the tap-once pad')
+
+  // On the glass, not in the drawer: a look at the airspeed that takes three taps
+  // is not a glance.
+  truthy(!!BINDS[GLANCE.bind] && !BINDS[GLANCE.bind].held, 'the gauges button is a real binding, and a tap')
+  truthy(!TOUCH_BINDS.includes(GLANCE.bind), 'and is not in the drawer as well')
 
   truthy(VIEWS.length === 6, `all six camera views are reachable (${VIEWS.length})`)
 }

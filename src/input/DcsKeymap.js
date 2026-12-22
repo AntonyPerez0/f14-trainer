@@ -121,6 +121,9 @@ export const BINDS = {
   // The seat and recentre keys have a second home, because most laptops have no
   // numeric keypad at all.
   recentre: { code: 'Numpad5', altCodes: ['Digit0'], mods: [], label: 'Num 5 or 0' },
+  // Eyes down to the gauges and back. The airspeed and the altimeter are dials
+  // on this aeroplane, and a mouse drag is a clumsy way to glance at one.
+  glance: { code: 'KeyV', mods: [], label: 'V' },
   // Seat height, live. Every downloaded cockpit sits at a slightly different
   // height and no amount of measuring beats being able to look at it.
   seatUp: { code: 'Numpad8', altCodes: ['Equal'], mods: [], label: 'Num 8 or =' },
@@ -130,7 +133,7 @@ export const BINDS = {
 /** The trainer's own commands, as opposed to the aeroplane's. */
 const TRAINER_BINDS = new Set([
   'view1', 'view2', 'view3', 'view4', 'view5', 'view6',
-  'restart', 'startGroove', 'pause', 'help', 'recentre', 'seatUp', 'seatDown',
+  'restart', 'startGroove', 'pause', 'help', 'recentre', 'glance', 'seatUp', 'seatDown',
 ])
 
 export const isAircraftBind = (id) => !!BINDS[id] && !TRAINER_BINDS.has(id)

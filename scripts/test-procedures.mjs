@@ -54,6 +54,7 @@ function fly({ style = 'perfect', wallSeconds = 600, startLeg = 'INITIAL' } = {}
 
   let held = null
   let holdFrames = 0
+  let apcInGroove = false
   let longestHold = 0
   let wallFrames = 0
   const legsSeen = []
@@ -77,6 +78,7 @@ function fly({ style = 'perfect', wallSeconds = 600, startLeg = 'INITIAL' } = {}
       lastLeg = rails.leg.id
       legsSeen.push(lastLeg)
     }
+    if (rails.leg.id === 'GROOVE') apcInGroove = controls.apcEngaged
     if (trainer.holding) {
       holdFrames++
       longestHold = Math.max(longestHold, holdFrames)
@@ -109,7 +111,7 @@ function fly({ style = 'perfect', wallSeconds = 600, startLeg = 'INITIAL' } = {}
     const scaled = DT * trainer.timeScale
     carrier.update(scaled)
     rails.step(scaled)
-    controls.update(DT)
+    controls.update(DT, rails.state.weightOnWheels)
     controls.writeInto(rails.state)
     trainer.update(DT, rails, controls)
 
@@ -120,6 +122,7 @@ function fly({ style = 'perfect', wallSeconds = 600, startLeg = 'INITIAL' } = {}
     rails,
     trainer,
     controls,
+    apcInGroove,
     legsSeen,
     holdsSeen,
     longestHoldS: longestHold * DT,
@@ -233,7 +236,7 @@ console.log('\n--- a held pattern still lets you use your hands ---')
   for (let i = 0; i < 200 / DT && !trainer.holding; i++) {
     carrier.update(DT * trainer.timeScale)
     rails.step(DT * trainer.timeScale)
-    controls.update(DT)
+    controls.update(DT, rails.state.weightOnWheels)
     trainer.update(DT, rails, controls)
   }
   truthy(trainer.holding, 'the pattern stopped')
@@ -245,7 +248,7 @@ console.log('\n--- a held pattern still lets you use your hands ---')
   for (let i = 0; i < 60; i++) {
     carrier.update(DT * trainer.timeScale)
     rails.step(DT * trainer.timeScale)
-    controls.update(DT)
+    controls.update(DT, rails.state.weightOnWheels)
     trainer.update(DT, rails, controls)
   }
   truthy(controls.throttle < throttleBefore - 0.3, 'the throttle still moves while the world is stopped')
@@ -282,7 +285,7 @@ console.log('\n--- working ahead is allowed and is not punished ---')
 
     carrier.update(DT * trainer.timeScale)
     rails.step(DT * trainer.timeScale)
-    controls.update(DT)
+    controls.update(DT, rails.state.weightOnWheels)
     controls.writeInto(rails.state)
     trainer.update(DT, rails, controls)
     if (rails.isComplete) break
@@ -308,7 +311,7 @@ console.log('\n--- nothing is credited before its time ---')
   for (let i = 0; i < 40 / DT; i++) {
     carrier.update(DT * trainer.timeScale)
     rails.step(DT * trainer.timeScale)
-    controls.update(DT)
+    controls.update(DT, rails.state.weightOnWheels)
     trainer.update(DT, rails, controls)
   }
 
@@ -382,6 +385,13 @@ console.log('\n--- "if desired" means exactly that ---')
     'and the debrief records that they took it',
   )
   truthy(taken.debrief.scorePct === 100, 'same score either way')
+
+  // A solenoid holds the switch, and weight on the wheels lets go of it. The
+  // tick stays: you did take it, and it flew the approach.
+  truthy(taken.apcInGroove, 'it is still engaged for the ball call')
+  truthy(!taken.controls.apcEngaged, 'and has let go by itself on the deck')
+  truthy(taken.controls.press('autoThrottle') === 'NOT ON DECK', 'where it cannot be put back in')
+  truthy(taken.trainer.progress['td-power'].done, 'and full power at touchdown works without it')
 }
 
 console.log('\n--- the ball call says what kind of approach it is ---')

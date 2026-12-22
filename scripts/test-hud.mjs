@@ -1,35 +1,31 @@
 #!/usr/bin/env node
 /**
- * HUD combiner geometry.
+ * The head-up display: where it is, and that it is a Tomcat's.
  *
- *   node scripts/test-hud.mjs        (dependency-free)
+ *   node scripts/test-hud.mjs        (after npm install)
  *
  * WHY THIS EXISTS
- * The symbology used to be drawn edge to edge across the window, which made it
- * a game overlay rather than a head-up display: airspeed out by your left knee,
- * a pitch ladder spanning ninety degrees of sky, and no practice at all of the
- * one skill the thing exists to build — flying the aeroplane by what is inside
- * a small bright circle about twenty degrees across.
+ * The symbology was once drawn edge to edge across the window, which made it a
+ * game overlay; then on a framed sheet of combiner glass, with airspeed and
+ * altitude in boxes, which made it some other aeroplane's. The F-14A and B throw
+ * a landing picture with neither of those numbers in it straight onto the
+ * windscreen. Every one of those versions looked perfectly plausible on screen.
  *
- * Confining it to the glass is a few lines of clipping. Getting the SIZE of
- * that glass right is trigonometry, and trigonometry that is wrong by a factor
- * looks perfectly plausible on screen — a HUD twice the size it should be is
- * still a HUD, just one teaching the wrong sight picture. So the sizing is
- * checked against angles here rather than eyeballed against a screenshot.
+ * So what is checked here is angles and facts: how big the field is, what trims
+ * it, what each scale reads, and that the things which are not on the real
+ * display have not crept back.
  */
 
 import {
-  HUD_ASPECT,
-  HUD_DEPRESSION_DEG,
-  HUD_FOV_DEG,
-  combinerOnScreen,
-  combinerRect,
-  hudRadiusPx,
-  layoutBox,
-  offBoresightFraction,
-  roundedRectPath,
+  FRAME, HUD_DEPRESSION_DEG, HUD_FIELD_DEG, LDG, OPENING, PITCH_LINES, bracketY, fitting, headingBand, headingMarks,
+  inField, inOpening, outline, outside, pxPerDeg, raltY, vsiY,
 } from '../src/hud/combiner.js'
+import { strokeText, strokeWidth } from '../src/hud/strokeFont.js'
+import { openingPoints, VIEW_EYE_M } from '../src/cockpit/pitLayout.js'
+import { aoaLamps } from '../src/cockpit/indexer.js'
 import { VIEW_SETUP } from '../src/scene/viewControl.js'
+import { HUD } from '../src/hud/HUD.js'
+import * as THREE from 'three'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -43,261 +39,241 @@ const bad = (m) => {
   console.log(`  FAIL ${m}`)
 }
 const truthy = (v, m) => (v ? ok(m) : bad(m))
+const near = (a, b, e = 1e-9) => Math.abs(a - b) < e
 
-const H = 1000 // a 1000 px tall window, so pixels read as per-mille
-
-/* ------------------------------------------------------------------ */
-
-console.log('\n--- the glass is the size the optics make it ---')
+console.log('\n--- sizes are angles ---')
 {
-  // A HUD is collimated, so its apparent size is an ANGLE. The check that
-  // matters is that the pixel radius really is the tangent ratio, not a
-  // degrees-per-pixel approximation — those agree at the centre of the screen
-  // and diverge everywhere else, which is where the HUD is the moment the
-  // pilot looks anywhere.
-  const camFov = 58
-  const r = hudRadiusPx(camFov, H)
-  const exact = (H / 2) * (Math.tan((HUD_FOV_DEG * Math.PI) / 360) / Math.tan((camFov * Math.PI) / 360))
-  truthy(Math.abs(r - exact) < 1e-9, `radius is the tangent ratio (${r.toFixed(1)} px of ${H})`)
-
-  // Sanity in human terms, and the number the whole change is judged on: the
-  // combiner has to be about the size of the piece of glass drawn in the
-  // cockpit model, which is a quarter of the window's height.
-  const fraction = (2 * r) / H
-  truthy(
-    fraction > 0.22 && fraction < 0.32,
-    `and the combiner spans ${(fraction * 100).toFixed(0)}% of the window height (want 22-32%)`,
-  )
-
-  // And it is a PLATE, not a porthole: wider than tall, like the thing in the
-  // aeroplane. The circular version left the widest part of the glass unused
-  // and trimmed the symbology on a curve no real frame has.
-  const rect = combinerRect(r)
-  truthy(rect.halfW > rect.halfH, `wider than tall (${HUD_ASPECT}:1)`)
-  truthy(
-    (2 * rect.halfW) / H > 0.26 && (2 * rect.halfW) / H < 0.40,
-    `spanning ${((2 * rect.halfW) / H * 100).toFixed(0)}% of the window height across`,
-  )
-  // The horizontal field lands near the AN/AVG-8's quoted 20 degrees, which is
-  // two numbers agreeing from opposite directions.
-  const hFov = HUD_FOV_DEG * HUD_ASPECT
-  truthy(hFov > 17 && hFov < 22, `a ${hFov.toFixed(1)} degree horizontal field`)
-
-  // The old behaviour, for contrast: the symbology reached the window edges.
-  truthy(fraction < 0.75, 'which is emphatically not the whole screen')
-}
-
-console.log('\n--- it scales with zoom, because angles do ---')
-{
-  // Narrowing the camera's field of view magnifies the world, and the HUD is
-  // drawn over that world — so it has to magnify with it. A combiner that
-  // stayed a fixed number of pixels would slide off the symbology it overlays.
-  const wide = hudRadiusPx(70, H)
-  const narrow = hudRadiusPx(30, H)
-  truthy(narrow > wide, `zooming in grows the glass (${wide.toFixed(0)} -> ${narrow.toFixed(0)} px)`)
-
-  // And it does so by exactly the magnification, not approximately.
-  const magnification =
-    Math.tan((70 * Math.PI) / 360) / Math.tan((30 * Math.PI) / 360)
-  truthy(
-    Math.abs(narrow / wide - magnification) < 1e-9,
-    `by exactly the magnification (${magnification.toFixed(2)}x)`,
-  )
-
-  // Across the cockpit view's whole zoom range it stays a sane size.
-  // Across the cockpit view's whole zoom range it stays a usable size. Zoomed
-  // all the way out the glass is small, which is correct and is exactly what
-  // pulling back to a fish-eye view of your own cockpit would do.
-  const [lo, hi] = VIEW_SETUP.cockpit.fovRange
-  for (const fov of [lo, 58, hi]) {
-    const f = (2 * hudRadiusPx(fov, H)) / H
-    truthy(f > 0.14 && f < 0.9, `at ${fov} deg of view the HUD is ${(f * 100).toFixed(0)}% of the window`)
+  const H = 1000
+  const exact = ((H / 2) * Math.tan(Math.PI / 180)) / Math.tan((29 * Math.PI) / 180)
+  truthy(near(pxPerDeg(58, H), exact), `a degree is the tangent ratio (${exact.toFixed(1)} px of ${H})`)
+  const m = Math.tan((35 * Math.PI) / 180) / Math.tan((15 * Math.PI) / 180)
+  truthy(near(pxPerDeg(30, H) / pxPerDeg(70, H), m), `and zooming in grows it by exactly the magnification (${m.toFixed(2)}x)`)
+  for (const fov of [VIEW_SETUP.cockpit.fovRange[0], 58, VIEW_SETUP.cockpit.fovRange[1]]) {
+    const f = (HUD_FIELD_DEG * pxPerDeg(fov, H)) / H
+    truthy(f > 0.18 && f < 0.75, `at ${fov} deg of view the field is ${(f * 100).toFixed(0)}% of the window`)
   }
 }
 
-console.log('\n--- the symbology fits on the glass ---')
+console.log('\n--- the field and the frame ---')
 {
-  const r = hudRadiusPx(58, H)
-  const rect = combinerRect(r)
-  const box = layoutBox(rect)
-
-  // The layout box is what the tapes and the heading scale are laid out in. Its
-  // corners are allowed outside the circle — HUD symbology is trimmed by the
-  // glass, not inscribed in it — but the places symbols actually sit must be
-  // inside, or the airspeed is clipped in half and nobody can read it.
-  //
-  // The airspeed tape line sits at 28% of the box width from centre, and its
-  // readout window hangs 54 px outboard of that at full scale.
-  const scale = Math.min(Math.max(box.h / 380, 0.8), 1)
-  const tapeX = box.w * 0.28 + 54 * scale
-  truthy(
-    tapeX < rect.halfW,
-    `the airspeed readout stays on the glass (${tapeX.toFixed(0)} px inside ${rect.halfW.toFixed(0)})`,
-  )
-
-  // The heading tape sits at 40% of the box height above centre and is ~22 px
-  // tall above its baseline.
-  const hdgY = box.h * 0.4 + 22 * scale
-  truthy(
-    hdgY < rect.halfH,
-    `the heading tape stays on the glass (${hdgY.toFixed(0)} px inside ${rect.halfH.toFixed(0)})`,
-  )
-
-  // Type has to shrink with the glass, or the labels come out larger than the
-  // instrument they belong to — but not below legibility.
-  truthy(scale >= 0.8 && scale <= 1, `and the type scales to ${(scale * 100).toFixed(0)}%`)
-
-  // A HUD character is about a thirtieth of the combiner's diameter. Much
-  // smaller and it is not legible at a glance, which is the only way anyone
-  // reads a HUD; much larger and the symbology crowds the view it overlays.
-  const charPx = 14 * scale
-  const ratio = (2 * r) / charPx
-  truthy(
-    ratio > 20 && ratio < 34,
-    `the value readout is 1/${ratio.toFixed(0)} of the glass (${charPx.toFixed(1)} px; want 1/20 to 1/34)`,
-  )
+  truthy(HUD_FIELD_DEG === 20, 'the projector covers twenty degrees')
+  truthy(HUD_DEPRESSION_DEG === 5, 'and its middle, with the aircraft symbol, is five below the datum line')
+  // On speed: 7 to 8 degrees nose up on a 3.5 degree path.
+  const down = -(7.8 + 3.5)
+  truthy(inField(0, down) && inOpening(0, down), 'so the velocity vector is on the glass on an approach, 11.3 degrees below the nose')
+  truthy(!inField(0, 6) && !inField(11, -5), 'and what is outside the circle is not drawn')
+  truthy(inOpening(0, 0) && inOpening(12, -4) && !inOpening(13, 0), 'the opening is a rounded hole a dozen degrees either side')
+  // It once stopped at nine degrees, under ten more of solid plate.
+  truthy(inOpening(0, 16) && inOpening(8, 12) && !inOpening(0, 17), 'that runs up to sixteen degrees, where the canopy bow is')
+  const over = FRAME.centreDeg + FRAME.halfHDeg - OPENING.centreDeg - OPENING.halfHDeg
+  truthy(over > 1 && over < 4, `with ${over.toFixed(1)} degrees of metal over it and ${(FRAME.halfWDeg - OPENING.halfWDeg).toFixed(1)} beside it`)
+  let within = true
+  for (let i = 0; i < 64; i++) {
+    const a = (i / 64) * Math.PI * 2
+    const [u, v] = outline(OPENING, a)
+    const [U, V] = outline(FRAME, a)
+    if (Math.hypot(u, v + 0.08) >= Math.hypot(U, V + 0.08) && v > -0.28) within = false
+  }
+  truthy(within, 'with metal all the way round it')
 }
 
-console.log('\n--- the frame is a rounded rectangle, traced by hand ---')
+console.log('\n--- everything fixed on the glass is in view ---')
 {
-  // `CanvasRenderingContext2D.roundRect` is recent enough that a browser one
-  // release behind would throw and take the whole HUD with it, so the path is
-  // traced explicitly. Explicit means it can be wrong, so: record the calls and
-  // check the shape closes and stays inside its own bounds.
-  const calls = []
-  const stub = new Proxy(
-    {},
-    { get: (_t, k) => (...args) => calls.push([k, ...args]) },
-  )
-  const rect = combinerRect(hudRadiusPx(58, H))
-  roundedRectPath(stub, 500, 400, rect.halfW, rect.halfH, rect.corner)
-
-  truthy(calls[0][0] === 'beginPath', 'it starts a path')
-  truthy(calls[calls.length - 1][0] === 'closePath', 'and closes it')
-  truthy(calls.filter((c) => c[0] === 'arcTo').length === 4, 'with four rounded corners')
-
-  // Every coordinate the path touches has to be inside the rectangle it is
-  // describing, or the clip lets symbology out past the frame.
-  let worst = 0
-  for (const [, ...args] of calls) {
-    for (let i = 0; i + 1 < args.length; i += 2) {
-      const dx = Math.abs(args[i] - 500) - rect.halfW
-      const dy = Math.abs(args[i + 1] - 400) - rect.halfH
-      worst = Math.max(worst, dx, dy)
+  for (const [name, w, h] of [['a desk, 1280 x 720', 1280, 720], ['a telephone, 844 x 390', 844, 390], ['one held upright, 390 x 844', 390, 844], ['a small laptop, 1024 x 600', 1024, 600]]) {
+    const ppd = pxPerDeg(VIEW_SETUP.cockpit.fov, h)
+    const f = fitting(ppd)
+    const d = f.digitPx / ppd
+    const k = f.spread
+    const pts = [
+      ['heading figure', 15 * LDG.heading.perDeg * k, f.headingY + d / 2],
+      ['+1 on the left', (LDG.vsi.labelX + 0.35) * k - strokeWidth('+1') * d, vsiY(1000) * k],
+      ['bottom of the left scale', LDG.vsi.x * k, vsiY(-1500) * k],
+      ['0 on the right', (LDG.ralt.labelX - 0.3) * k + strokeWidth('0') * d, raltY(0) * k - d / 2],
+      ['top of the right scale', LDG.ralt.x * k, raltY(1400) * k],
+    ]
+    let worst = 0
+    let all = true
+    for (const [, x, y] of pts) {
+      worst = Math.max(worst, Math.hypot(x, y))
+      if (!inField(x, y - HUD_DEPRESSION_DEG) || !inOpening(x, y - HUD_DEPRESSION_DEG)) all = false
     }
+    truthy(all, `on ${name} the furthest is ${worst.toFixed(1)} degrees out of ${HUD_FIELD_DEG / 2}, and inside the frame`)
+    truthy(f.digitPx >= 8, `with figures ${f.digitPx.toFixed(1)} px tall`)
+    const pitch = 10 * LDG.heading.perDeg * k * ppd
+    truthy(strokeWidth('23') * f.digitPx < pitch - 2, `and the heading figures do not touch (${(strokeWidth('23') * f.digitPx).toFixed(0)} px in ${pitch.toFixed(0)})`)
+    truthy((f.headingY - (LDG.heading.y + 0.2) * k - d / 2) * ppd > 1, 'and stand clear of the marks under them')
+    truthy(LDG.heading.y * k - HUD_DEPRESSION_DEG > 0, 'with the whole scale above the datum line, against the sky')
+    void w
   }
-  truthy(worst <= 1e-9, `and never strays outside its own bounds (worst ${worst.toFixed(3)} px)`)
+  truthy(fitting(pxPerDeg(58, 1080)).spread === 1, 'on a full-size screen nothing is moved from where the aeroplane has it')
+}
 
-  // A corner radius bigger than the box would invert the path into knots.
-  const squat = { halfW: 10, halfH: 4 }
-  const c2 = []
-  roundedRectPath(
-    new Proxy({}, { get: (_t, k) => (...a) => c2.push([k, ...a]) }),
-    0, 0, squat.halfW, squat.halfH, 999,
-  )
-  let bad2 = 0
-  for (const [, ...args] of c2) {
-    for (let i = 0; i + 1 < args.length; i += 2) {
-      bad2 = Math.max(bad2, Math.abs(args[i]) - squat.halfW, Math.abs(args[i + 1]) - squat.halfH)
+console.log('\n--- cutting a line round a box ---')
+{
+  const box = [-1, -1, 1, 1]
+  const s = (a, b) => JSON.stringify(outside(a, b, box))
+  truthy(s([-3, 0], [3, 0]) === s([0, -3], [0, 3]) && outside([-3, 0], [3, 0], box).length === 2, 'one that goes right through is left in two pieces')
+  truthy(outside([-0.5, 0], [0.5, 0.2], box).length === 0, 'one inside is gone')
+  truthy(s([-3, 2], [3, 2]) === '[[0,1]]' && s([2, -3], [5, 0]) === '[[0,1]]', 'and one that misses is not touched')
+}
+
+console.log('\n--- the scales read what they say ---')
+{
+  truthy(vsiY(0) === 0 && vsiY(1000) > 0 && near(vsiY(1000), -vsiY(-1000)), 'level flight is level with the symbol')
+  truthy(vsiY(-9000) === vsiY(-1500), 'and the caret stops at the end of its scale')
+  truthy(near(raltY(1000), 0) && raltY(0) < raltY(600), 'a thousand feet is level with the symbol, the sea at the bottom')
+  const m = headingMarks(231)
+  truthy(m.length === 7 && near(m[3].x, -LDG.heading.perDeg), 'seven heading marks, the nearest in the middle')
+  truthy(m.filter((x) => x.label).map((x) => x.label).join() === '22,23,24', 'figures on the tens, two of them dropped from the front: 22 23 24')
+  truthy(headingMarks(2).some((x) => x.label === '35') && headingMarks(2).some((x) => x.label === '0'), 'and north is 0 with 35 to the left of it')
+  truthy(PITCH_LINES.includes(5) && PITCH_LINES.includes(-30) && !PITCH_LINES.includes(35), 'pitch lines every five degrees to thirty, then every ten')
+  truthy(bracketY(15, 15) === 0, 'on speed the E is level with the wing')
+  truthy(bracketY(17, 15) < 0 && bracketY(13, 15) > 0, 'slow and it sinks, fast and it rises')
+}
+
+console.log('\n--- the lettering ---')
+{
+  let missing = ''
+  let box = 0
+  for (const c of '0123456789+-.NESWRGCI') {
+    let n = 0
+    strokeText(c, 0, 0, 6, (x, y) => {
+      n++
+      box = Math.max(box, Math.abs(x) - 2.01, Math.abs(y) - 3.01)
+    })
+    if (!n) missing += c
+  }
+  truthy(!missing, 'every character a display needs can be drawn')
+  truthy(box < 1.4, 'and stays in its cell')
+}
+
+console.log('\n--- one rule for all the angle-of-attack lamps ---')
+{
+  const say = (u) => {
+    const l = aoaLamps(u)
+    return `${l.slow ? 'S' : ''}${l.on ? 'O' : ''}${l.fast ? 'F' : ''} ${l.light}`
+  }
+  const table = [[17, 'S green'], [15.8, 'SO amber'], [15, 'O amber'], [14.6, 'O amber'], [14.2, 'OF amber'], [13, 'F red']]
+  for (const [u, want] of table) truthy(say(u) === want, `${u} units: ${say(u)}`)
+}
+
+console.log('\n--- drawn, from the seat ---')
+{
+  // A canvas that remembers where the beam went.
+  const make = () => {
+    const strokes = []
+    const clips = []
+    const wiped = []
+    let path = []
+    const g = {
+      setTransform() {}, clearRect: (...r) => wiped.push(r), save() {}, restore() {}, clip: () => clips.push(path.slice()), rect() {}, arc() {}, fill() {}, fillText: (t) => texts.push(t),
+      beginPath: () => (path = []), closePath() {}, fillRect() {},
+      moveTo: (x, y) => path.push([x, y, 1]), lineTo: (x, y) => path.push([x, y, 0]),
+      stroke: () => strokes.push(path.slice()),
     }
+    const texts = []
+    return { g, strokes, texts, clips, wiped }
   }
-  truthy(bad2 <= 1e-9, 'an absurd corner radius is clamped, not honoured')
+  let W = 1280
+  let H = 720
+  const shot = (over = {}, lookYaw = 0, { seat = 0, approach = null } = {}) => {
+    const { g, strokes, texts, clips, wiped } = make()
+    const hud = Object.create(HUD.prototype)
+    Object.assign(hud, { ctx: g, dpr: 1, enabled: true, w: W, h: H, _v: new THREE.Vector3(), _p: new THREE.Vector3() })
+    const state = {
+      pitchDeg: 7, rollDeg: 0, headingDeg: 231, aoaUnits: 15, vsFpm: -700, aglFt: 360, kcas: 134, altFt: 360, gearNorm: 1,
+      position: new THREE.Vector3(0, 110, 0), ...over,
+    }
+    state.quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler((state.pitchDeg * Math.PI) / 180, (-state.headingDeg * Math.PI) / 180, (-state.rollDeg * Math.PI) / 180, 'YXZ'))
+    const h = (state.headingDeg * Math.PI) / 180
+    state.velocity = new THREE.Vector3(Math.sin(h), Math.tan((-3.5 * Math.PI) / 180), -Math.cos(h)).multiplyScalar(68)
+    const camera = new THREE.PerspectiveCamera(58, W / H, 0.1, 1e5)
+    camera.position.set(VIEW_EYE_M.x, VIEW_EYE_M.y + seat, VIEW_EYE_M.z).applyQuaternion(state.quaternion).add(state.position)
+    camera.quaternion.copy(state.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), lookYaw))
+    camera.updateMatrixWorld()
+    hud.draw({ state, camera, cockpit: true, approach })
+    return { hud, strokes, texts, clips, wiped, camera, state }
+  }
+  const on = shot()
+  const n = on.hud._lines.length
+  truthy(n > 40, `an approach draws ${n} strokes and ${on.hud._dots.length} dots`)
+  truthy(on.texts.length === 0, 'and prints nothing: no boxes, no typeface')
+  // The velocity vector is a place in the world.
+  const p = on.camera.position.clone().add(on.state.velocity.clone().normalize().multiplyScalar(4000)).project(on.camera)
+  const vx = (p.x * 0.5 + 0.5) * W
+  const vy = (-p.y * 0.5 + 0.5) * H
+  const ring = on.hud._lines.find((l) => l.length === 34)
+  let cx = 0
+  let cy = 0
+  for (let i = 0; i < 32; i += 2) {
+    cx += ring[i] / 16
+    cy += ring[i + 1] / 16
+  }
+  truthy(Math.hypot(cx - vx, cy - vy) < 0.5, 'the velocity vector is on the point the aeroplane is going to')
+  // Airspeed and altitude change nothing at all.
+  const same = (a, b) => JSON.stringify(a.hud._lines) === JSON.stringify(b.hud._lines)
+  truthy(same(on, shot({ kcas: 350, altFt: 12000 })), 'airspeed and barometric altitude make no difference to it')
+  truthy(!same(on, shot({ vsFpm: 300 })) && !same(on, shot({ aglFt: 700 })), 'sink rate and radar altitude do')
+  truthy(shot({ gearNorm: 0 }).hud._lines.length < n, 'the E goes with the wheels')
+  // Look over your shoulder and there is no HUD.
+  truthy(!shot({}, 1.6).hud._lines, 'looking ninety degrees left, it is not there')
+  // What the coaming hides is hidden. Sit at the bottom of the seat's travel and
+  // the vector goes behind the weapons panel; it used to be drawn on it.
+  const seen = ({ clips }, x, y) => clips.every((poly) => {
+    let inside = false
+    poly.forEach(([ax, ay], i) => {
+      const [bx, by] = poly[(i + 1) % poly.length]
+      if (ay > y !== by > y && x < ax + ((y - ay) / (by - ay)) * (bx - ax)) inside = !inside
+    })
+    return inside
+  })
+  const low = shot({}, 0, { seat: -0.09 })
+  const top = Math.min(...on.hud._lines.flatMap((l) => l.filter((_, i) => i % 2)))
+  truthy(on.clips.length === 3 && seen(on, vx, vy) && seen(on, W / 2, top), 'trimmed by the field, the frame and the coaming, with the vector clear of all three')
+  truthy(!seen(low, vx, vy) && seen(low, W / 2, top), 'with the seat run down the vector is behind the coaming, and the heading is not')
+
+  // Nothing but the heading is ever drawn where the heading is.
+  let runs = 0
+  for (const [w, h] of [[1280, 720], [844, 390], [390, 844], [1920, 1080], [1024, 600]]) {
+    W = w
+    H = h
+    const ppd = pxPerDeg(58, H)
+    const f = fitting(ppd)
+    const [[l, b, r, t]] = headingBand(f, ppd)
+    const y0 = H / 2 + Math.tan((HUD_DEPRESSION_DEG * Math.PI) / 180) * (H / 2) / Math.tan((29 * Math.PI) / 180)
+    // A pixel in from the edge: the edge is where the lines are allowed to stop.
+    const box = [W / 2 + l * ppd + 1, y0 - t * ppd + 1, W / 2 + r * ppd - 1, y0 - b * ppd - 1]
+    const count = (o) => {
+      let n = 0
+      for (const p of o.hud._lines)
+        for (let i = 0; i + 3 < p.length; i += 2) {
+          const left = outside([p[i], p[i + 1]], [p[i + 2], p[i + 3]], box)
+          if (left.reduce((s, [a, c]) => s + c - a, 0) < 1 - 1e-6) n++
+        }
+      return n
+    }
+    const own = count(shot({ pitchDeg: 0 }))
+    if (!own) runs = NaN
+    for (let pitchDeg = 0; pitchDeg <= 18; pitchDeg += 0.5) for (const rollDeg of [0, -28, 60]) if (count(shot({ pitchDeg, rollDeg })) !== own) runs++
+  }
+  W = 1280
+  H = 720
+  truthy(runs === 0, 'and no pitch line or its figures runs into the heading, at five sizes, level or banked')
+
+  // The trainer's own box lies over the pane when you look round at the ship.
+  globalThis.document = { getElementById: () => null }
+  globalThis.window = { innerWidth: W }
+  const ball = { rangeToRampFt: 2400, lineupDeg: 0.3, lineupFt: 4, ballNorm: 0, deck: { z: 80 } }
+  const w = shot({}, 0.65, { approach: ball }).wiped
+  truthy(w.length === 2 && w[1][2] === 130 && w[1][3] === 150, 'and it is wiped from under the BALL box before that is drawn')
+  truthy(openingPoints(40).every((q) => q.every(Number.isFinite)), 'and the rim it is trimmed to is a real piece of metal')
 }
 
-console.log('\n--- the glass hangs below the boresight ---')
+console.log('\n--- and nothing has crept back ---')
 {
-  // A combiner is not centred on the aircraft's waterline and should not be.
-  // A carrier approach is flown at nearly eight degrees nose up on a three and
-  // a half degree flight path, so the flight path marker — the one symbol you
-  // are actually flying — sits about eleven degrees BELOW the boresight.
-  const rect = combinerRect(hudRadiusPx(58, H))
-  truthy(rect.centreDy > 0, `the glass centre is below the boresight (${rect.centreDy.toFixed(1)} px)`)
-
-  const pxPerDeg = (2 * rect.halfH) / HUD_FOV_DEG
-  const belowBoresight = (rect.halfH + rect.centreDy) / pxPerDeg
-  const aboveBoresight = (rect.halfH - rect.centreDy) / pxPerDeg
-  console.log(
-    `  ${aboveBoresight.toFixed(1)} deg of glass above the boresight, ` +
-      `${belowBoresight.toFixed(1)} below`,
-  )
-
-  // More glass below the nose than above it, which is the point of depressing
-  // the axis: everything a HUD is used for is below the nose.
-  truthy(belowBoresight > aboveBoresight, 'there is more glass below the nose than above')
-  truthy(aboveBoresight > 3, `and the boresight is still on it (${aboveBoresight.toFixed(1)} deg above)`)
-  truthy(HUD_DEPRESSION_DEG > 0 && HUD_DEPRESSION_DEG < 5, 'the depression is a tilt, not a relocation')
-
-  // THE APPROACH MARKER DOES NOT FIT, and that is a fact about the aeroplane
-  // rather than a bug in the numbers. On speed the Tomcat carries 7.8 degrees
-  // of pitch on a 3.5 degree flight path, so the flight path marker sits eleven
-  // degrees below the nose — off the bottom of a 17.8 degree combiner however
-  // it is aimed. It is why an F-14 approach is flown on the indexer and the
-  // ball. This check exists so that if someone later widens the glass until it
-  // does fit, they find out they have invented an aeroplane.
-  const FPM_BELOW_BORESIGHT_DEG = 7.8 + 3.5
-  truthy(
-    belowBoresight < FPM_BELOW_BORESIGHT_DEG,
-    `the on-speed flight path marker is off the bottom, as it is in the aeroplane ` +
-      `(${FPM_BELOW_BORESIGHT_DEG.toFixed(1)} deg down, ${belowBoresight.toFixed(1)} of glass)`,
-  )
-  // Which is only acceptable because the display says so — a marker silently
-  // parked against the frame still reads as "this is where you are going".
-  const hudSrc = readFileSync(join(ROOT, 'src/hud/HUD.js'), 'utf8')
-  truthy(/caged\s*=/.test(hudSrc) && /setLineDash\(caged/.test(hudSrc),
-    'and the marker is drawn dashed when it is caged, not silently parked')
-}
-
-console.log('\n--- it belongs to the aeroplane, not the screen ---')
-{
-  const rect = combinerRect(hudRadiusPx(58, H))
-  const W = 1800
-
-  // Looking straight ahead: on screen.
-  truthy(combinerOnScreen(W / 2, H / 2, rect, W, H), 'looking ahead, the HUD is there')
-
-  // Looking over your shoulder in the break: the glass has gone off the side of
-  // the windscreen and the HUD must go with it, rather than leaving a tape
-  // stranded at the edge of the canopy.
-  truthy(!combinerOnScreen(-rect.halfW - 40, H / 2, rect, W, H), 'looking hard left, it is gone')
-  truthy(!combinerOnScreen(W + rect.halfW + 40, H / 2, rect, W, H), 'and hard right')
-  truthy(!combinerOnScreen(W / 2, -rect.halfH - 40, rect, W, H), 'and looking up over the canopy bow')
-
-  // Partly on is still on: a HUD half off the side of the screen shows its
-  // other half, which is exactly what happens as you turn away from it.
-  truthy(
-    combinerOnScreen(-rect.halfW * 0.5, H / 2, rect, W, H),
-    'and halfway off, half of it is still drawn',
-  )
-}
-
-console.log('\n--- what is on the glass and what is off it ---')
-{
-  // The pitch ladder runs to 40 degrees; the glass sees 10 either side of
-  // boresight. Everything past that has to be trimmed rather than drawn, which
-  // is the clip's job — but the arithmetic that decides it is worth stating.
-  truthy(offBoresightFraction(0) === 0, 'boresight is dead centre')
-  truthy(offBoresightFraction(HUD_FOV_DEG / 2) === 1, 'the edge of the glass is 1.0')
-  truthy(offBoresightFraction(40) > 1, 'a 40 degree ladder bar is off the glass, as it should be')
-
-  // The horizon bar is drawn 2.2x the ladder half-width either side of the
-  // nose, so it runs off both edges — which is right: the horizon does not stop
-  // at the HUD.
-  truthy(offBoresightFraction(14) > 1, 'and the horizon bar runs off both edges')
-
-  // The ladder bars themselves are on, and so are their labels — the label
-  // hangs about a dozen pixels further out than the bar it belongs to, and it
-  // is the label that collides with the airspeed, not the bar.
-  const r = hudRadiusPx(58, H)
-  const pxPerDeg = (2 * r) / HUD_FOV_DEG
-  const box = layoutBox(combinerRect(r))
-  const scale = Math.min(Math.max(box.h / 380, 0.8), 1)
-  const labelOuterPx = 3.2 * pxPerDeg + 6 * scale + 13 * scale
-  const tapeInnerPx = box.w * 0.28
-  truthy(
-    labelOuterPx < tapeInnerPx,
-    `the ladder labels stop inboard of the airspeed ` +
-      `(${labelOuterPx.toFixed(0)} px vs the tape at ${tapeInnerPx.toFixed(0)})`,
-  )
+  const src = readFileSync(join(ROOT, 'src/hud/HUD.js'), 'utf8')
+  const pane = src.slice(src.indexOf('  _windscreen('), src.indexOf('  /**\n   * Airspeed, altitude and heading'))
+  truthy(pane.length > 1000 && !/kcas|altFt|fillText/.test(pane), 'the windscreen format never reads airspeed or barometric altitude')
 }
 
 console.log(fails ? `\n${fails} FAILURES\n` : '\nall HUD checks passed\n')

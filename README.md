@@ -72,8 +72,9 @@ the pattern, and leaving DLC out of a Tomcat approach would be teaching it
 wrong. The card says so at the moment you press one: these three keystrokes
 will not work in DCS until you map them yourself.
 
-The card at the bottom of the screen always shows the key, what it does and why
-it matters. The line under it shows what is coming next, reaching into the next
+The card always shows the key, what it does and why it matters. In the cockpit it
+is in a column down the left, under the checklist; in the other views it is along
+the bottom. The line under it shows what is coming next, reaching into the next
 leg once the current one is clear — the useful moment to learn that the gear
 comes down on the downwind is while you are still in the break.
 
@@ -106,6 +107,7 @@ this. Press plain `H` and you get told what the command actually is.
 | Mouse drag | Move the view — works in **all six** |
 | Mouse wheel | Range in chase and orbit, zoom in the fixed views |
 | `Num 8` / `Num 2`, or `=` / `-` | Raise / lower the seat |
+| `V` | In the cockpit: look down at the gauges, and back up |
 | `Num 5`, or `0` | Recentre the view you are in |
 | `R` | Fly it again from the initial |
 | `C` | Start in the groove — drill the last half minute |
@@ -134,48 +136,106 @@ else. Their offset is applied *after* the automatic aim, so dragging twenty
 degrees off the jet keeps you twenty degrees off it as it moves instead of the
 tracker hauling the view back every frame.
 
-### The HUD is on the glass
+### The HUD is on the windscreen
 
-A head-up display is a small piece of glass. The symbology on it is collimated —
-focused at infinity so it overlays the world without your eyes refocusing — and
-the price of that is a field of view set by the optics: **17.8° tall by 20.3°
-across**, and depressed 0.8° below the nose, measured off the combiner in the
-model rather than picked to look right. Everything the HUD wants to tell you has to fit inside that, which is why
-real HUD symbology is so spare.
+The F-14A and B have **no combiner glass**. A projector under the glareshield
+throws the picture straight onto the flat centre pane of the windscreen, so three
+edges trim it: the projector's round field of view, **20° across**; the tall
+rounded opening in the heavy frame round the pane, which runs up to the canopy
+bow; and the top of the glareshield, which hides more of it the lower you sit.
+Outside any of them there is nothing. `src/hud/combiner.js` holds the first two
+as angles, and the frame you see is built from the same outline the symbology is
+cut to. The third is worked out from where your eye is, off the same coaming you
+are looking over.
 
-It is a **plate, not a porthole**. The first version clipped to a circle, which
-was wrong twice over: it left the widest part of the glass — the top and bottom
-corners, where a HUD puts its heading scale and its airspeed — unused, and it
-trimmed the symbology on a curve no real frame has. That the 20.3° horizontal
-field lands within a rounding error of the AN/AVG-8's quoted 20° is two numbers
-agreeing from opposite directions, which is a better sign than either alone.
+What is on it is the **landing format**, because LDG is selected at marshal and
+left in until the aeroplane is on deck: magnetic heading along the top with its
+caret, pitch lines every 5° with their signs, the aircraft symbol, the velocity
+vector, vertical speed on the left in thousands of feet a minute, and **radar**
+altitude on the right in thousands of feet. With the wheels down an E appears
+beside the aircraft symbol: level with the **wing** is on speed, below it is
+slow, above it is fast.
 
-The axis is **depressed**, because a HUD is not aimed straight down the nose —
-everything it is used for is below the nose, and a glass centred on the
-waterline wastes its top half on empty sky. Even so, the on-speed flight path
-marker does not fit: the Tomcat carries 7.8° of pitch on a 3.5° flight path, so
-the marker sits eleven degrees below the nose, off the bottom of any 17.8°
-combiner however it is aimed. That is a real property of the aeroplane and the
-reason an F-14 approach is flown on the indexer and the ball rather than on the
-HUD. The display's job is not to lie about it, so a caged marker is drawn
-**dashed** — a marker silently parked against the frame still reads as "this is
-where you are going", which is the one thing it has stopped telling you.
+There is **no airspeed and no barometric altitude**. That is not an omission.
+The Tomcat has those on dials, which is where you look for them; an approach is
+flown on the indexer, the ball and the velocity vector. See *Reading the gauges*.
+The needles are off, as they are on a day visual recovery.
 
-Drawn edge to edge instead, the same symbology is a game overlay: airspeed out
-by your left knee, a pitch ladder spanning ninety degrees of sky, and no
-practice at all of the one skill the display exists to build.
+**The horizon line on the glass is not on the horizon.** The aircraft symbol and
+the middle of the field sit 5° below the aeroplane's datum line, and the pitch
+lines are measured from the symbol, so they read true pitch against it while
+lying 5° under the world outside. Treat them as an attitude indicator held up in
+front of you. The **velocity vector** is the exception: it is laid on the point
+the aeroplane is really going to. And because the field is tipped down, the
+vector is comfortably in view on an approach, 11° below the nose.
+`HUD_DEPRESSION_DEG` is the number; at zero the lines become conformal and the
+aeroplane something else.
 
-Two things fall out of doing it properly. **It moves when you look around** —
-the combiner is bolted to the aeroplane, so turning your head slides the
-symbology across the windscreen and eventually off it. Look over your shoulder
-at the boat in the break and the HUD is simply not there. **It scales when you
-zoom**, because angular size is angular size.
+Two things fall out of doing it properly. **It moves when you look around**, so
+over your shoulder at the boat in the break the HUD is simply not there. **It
+scales when you zoom**, because angular size is angular size. On a phone the
+fixed scales are spread and the figures grown a little, or they would be five
+pixels tall; the pitch lines and the velocity vector are measurements and are
+left alone.
 
-What is *not* on the glass is as considered as what is. The AoA indexer is a
-separate three-lamp unit on the canopy bow, up and left of the combiner, so it
-is drawn there and tracks the glass rather than sitting at a fixed screen
-position. The ball repeater is a trainer aid and
-lives at the edge of the screen where the lens would be.
+One thing is not the aeroplane's. The real display lets a pitch line run through
+the heading figures. At the size a window gives them that is a smear, so here a
+line stops at the edge of the heading scale.
+
+The lights are on the windscreen's frame and not on the glass. On the left leg
+the approach indexer, and beside it WHEELS, BRAKES, ACLS/AP, NWS ENGA and AUTO
+THROT; on the right SAM, AAA and AI, with the standby compass outboard; a STALL
+light above each. The indexer follows the real table: doughnut alone from 14.5 to
+15.5 units, doughnut and chevron for half a unit either side of that, chevron
+alone beyond. It needs the gear down, and it flashes until the hook is down too.
+WHEELS flashes with more than 10° of flap, the throttles under 85% and the wheels
+not down and locked. AUTO THROT is a warning that it has let go by itself, not a
+light that says it is on: ten seconds of it, which on a normal pass you see at
+touchdown. The lights on the nose gear show the LSO the same thing as the indexer,
+from the same rule.
+
+The ball repeater is a trainer aid, and lives at the edge of the screen. So are
+the tapes and boxes over the picture in views 2 to 6: a data overlay, not the
+aircraft's HUD.
+
+### Reading the gauges
+
+With no airspeed and no altitude on the glass, the dials have to be somewhere you
+can see them. Three things see to that.
+
+**The eyes start 10° below the nose.** At that angle the picture reaches just past
+the foot of the altimeter, with the AoA tape and the airspeed above it. It costs
+nothing on the approach: on speed and on the slope the deck is 11° below the
+nose, so this also puts the ship in the middle of the picture.
+
+**Nothing of the trainer's is in the middle.** In the cockpit the checklist, the
+card and the key list are one column down the left, exactly as wide as leaves the
+indexer clear. The glass, the indexer, the ship and the middle of the panel are
+yours. In a window under 860 px high there is no room for the key list as well, so
+it starts folded and `F1` opens it on top.
+
+**`V` is a glance**, or `GAUGES` on a phone: head down to 24° and leaned in a
+little, with the ship still under the top edge all the way down the groove. The
+same again puts you back exactly where you were looking. The strip along the top
+goes out while you are down there, and on a short window the checklist does too,
+because the glass and the indexer are behind them. On a phone this is how you
+read the altimeter, because the big button is across the bottom of the picture.
+
+**The airspeed dial is two scales on one pointer.** 80 to 200 knots, which is
+where the aeroplane lands, is printed round the rim. Above 200 the pointer goes on
+round over the turning Mach ring, and the knots are read in the window that moves
+with it: a 3 at the pointer is 300. Those figures are small, as they are in the
+aeroplane, so lean in with the wheel for them. The radar altimeter measures from
+the wheels and reads nothing on the deck.
+
+THE JET still has the same numbers as text. Use it to check yourself, not instead.
+
+### Auto throttle lets go on the deck
+
+The throttle mode switch is held in AUTO by a solenoid, and weight on the wheels
+releases it: the switch goes back to BOOST, AUTO THROT lights on the windscreen
+frame and THE JET says `OFF`. It cannot be engaged again on the deck. The step stays ticked, because you did use it, and
+full power at touchdown is the same with it or without.
 
 ### Why parts of the aeroplane used to vanish
 
@@ -241,10 +301,8 @@ a keyboard wrong in the other.
 columns of engineering readouts as well. All of it was a second or third copy of
 something a DOM panel already says, and most of it was drawn underneath those
 panels, on a desktop as much as on a phone. What survives is what is not
-duplicated — the combiner, the AoA indexer and the ball. Those are instruments,
-not captions. On a phone the glass itself is only 160 px across, so the airspeed
-and altitude boxes come off it too: the frame was cutting the first digit off
-each, and THE JET has both numbers whole.
+duplicated — the HUD, the AoA indexer and the ball. Those are instruments, not
+captions.
 
 **Twenty-four buttons, eight by three.** Views, switches, levers and the
 trainer's own commands share one grid, with each up and down pair side by side
@@ -329,6 +387,41 @@ You sit in a cockpit built for this trainer (`src/cockpit`), full size and with
 working instruments; the downloaded model supplies everything outside the glass.
 Set `COCKPIT.useModelInterior` to `true` to sit in the model's own interior
 instead. Either way the camera is at the pilot's eye in the downloaded airframe.
+
+It is laid out as the F-14B's front office, so that what you learn to look at
+here is where you will look for it:
+
+| where | what is there |
+| --- | --- |
+| windscreen frame, left | the approach indexer; WHEELS, BRAKES, ACLS/AP, NWS ENGA and AUTO THROT; L STALL above |
+| windscreen frame, right | SAM, AAA, AI, the standby compass; R STALL above |
+| centre stack, top to bottom | weapons (ACM) panel with MASTER CAUTION and turn-and-slip, VDI, HSD, cabin altitude and brake pressure |
+| left instrument panel | angle of attack tape, fuel shut-off, vertical speed, airspeed and Mach, radar altitude, altimeter |
+| right instrument panel | wing sweep tape, fuel shut-off, standby attitude, two radio readouts, BDHI, threat display; canopy jettison handle outboard |
+| left knee | oil pressure, nozzles, hydraulics, and the RPM, EGT and fuel flow tapes |
+| right knee | fuel quantity, accelerometer, clock |
+| left vertical console | flap, slat, gear and speed brake indicator, gear handle, tail and spoiler positions, launch bar, fuel panel |
+| right vertical console | hook handle, displays control |
+| left console | inlet ramps and throttle mode, throttles with the flap lever and sweep handle, AFCS, radio, ICS, TACAN |
+| right console | caution and advisory lights, spoiler override, compass, ICLS, generators, lights, air conditioning |
+| over your shoulder | the back seat: his instrument hump, side consoles and seat |
+
+`pitLayout.js` says where each of those faces is, `frontPanels.js` and
+`consoles.js` what is on them, and `instruments.js` what every needle, tape, drum
+and lamp reads. A scale is one function used twice, to print the dial and to turn
+the needle. Flight instruments, fuel, configuration, throttles, handles and
+cautions follow the aeroplane. Engine temperatures, nozzles, oil and the tail and
+spoiler positions are worked out from the throttle and the controls, because the
+flight model has nothing better to give; radio, TACAN and ICLS settings are fixed
+print. A legend the trainer has no honest reason to light stays dark: of the
+cautions, that leaves the six STAB lights while the stability augmentation is
+off, FLAP above 225 knots with flaps out, and the RATS advisory on the wire. The
+flap limit lights REDUCE SPEED beside the VDI as well.
+
+Two things are not to scale. The side consoles are drawn at about seven tenths of
+their real width, to fit between the seat and the wall of this tub, and the
+vertical consoles are shortened to meet them. A few key words are lettered larger
+than the aircraft's so that they can be read on a screen.
 
 Finding that eye is less obvious than it sounds. A Tomcat has **two**
 cockpits, and the natural guess of "28% of the way back from the nose" lands
@@ -587,9 +680,12 @@ Sixteen suites, none of which need a browser, a GPU or a graphics driver:
   landing area fitting inside the deck, wind over deck, hook-to-eye at approach
   attitude, and the practice-the-groove start landing on a centred ball
 - **`test-cockpit.mjs`** — casts 1160 rays from the design eye through the
-  forward cone, and 2331 more through the HUD glass, and asserts nothing solid is in the way. This exists because the
+  forward cone, and two and a half thousand more through the windscreen's centre
+  pane, and asserts nothing solid is in the way there. This exists because the
   first working build rendered a screen of grey with no world in it: the
-  cockpit tub was a single box and the camera was inside it
+  cockpit tub was a single box and the camera was inside it. It also reads the
+  airspeed dial the way a pilot does, off the printed figures and the pointer as
+  drawn, from 90 knots to 420
 - **`test-visibility.mjs`** — the hand-over from the procedural jet to the
   downloaded glTF, which once made the aircraft vanish entirely
 - **`test-autofit.mjs`** — model auto-alignment, driven with a synthetic
@@ -615,15 +711,12 @@ Sixteen suites, none of which need a browser, a GPU or a graphics driver:
   amount of both, and must not disturb any other view. It also checks the seat
   height leaves the deck visible over the nose at approach attitude, which is
   the whole forward-view case for an F-14
-- **`test-hud.mjs`** — combiner geometry. Confining the symbology to the glass
-  is a few lines of clipping; getting the *size* of that glass right is
-  trigonometry, and trigonometry wrong by a factor looks perfectly plausible on
-  screen — a HUD twice the size it should be is still a HUD, just one teaching
-  the wrong sight picture. So the sizing is checked against angles: the radius
-  is the tangent ratio and not a degrees-per-pixel approximation, it scales by
-  exactly the magnification when you zoom, the symbology and its labels fit
-  inside the circle at every size, and the HUD disappears when the glass leaves
-  the screen
+- **`test-hud.mjs`** — the head-up display, and that it is a Tomcat's. The size
+  and place of its field as angles, the edges that trim it, what each scale
+  reads, the angle-of-attack lamps against the real table, and that everything
+  fits at desktop and phone size. Then it draws one from the seat: the velocity
+  vector has to land on the point the aeroplane is going to, and changing the
+  airspeed or the barometric altitude has to change nothing at all
 - **`test-touch.mjs`** — presses the on-screen buttons. A whole pass on the big
   button alone, a finger that lifts after the button has changed under it, a
   double tap, items undone after they were ticked, and keyboards that are not
@@ -689,8 +782,9 @@ checks for it.
 
 `public/models/f14-tomcat.glb` is *"F-14 Tomcat - Fighter Jet - Free"* by
 **bohmerang**, licensed **CC Attribution-NonCommercial-ShareAlike**. The credit
-line shown in the corner of the screen is a condition of that licence — do not
-remove it while using the model.
+line on the screen is a condition of that licence — it shrinks to small print once
+there has been time to read it, along the bottom edge on a phone, and is there the
+whole time. Do not remove it while using the model.
 
 It is **non-commercial**. If this ever needs to run commercially, KOG_THORNS'
 *"Grumman F-14B Tomcat"* is plain CC BY 4.0 and is the B model besides; swap
@@ -745,10 +839,17 @@ src/
     stateVariants.js  gear up / gear down, read from the model's node names
     EscortModel.js  the escorts
     ship/           hull, island, deck fittings, crew, lamps and steel, built in feet
-  cockpit/          procedural cockpit and gauges
+  cockpit/          the F-14B's front cockpit
+    pitLayout.js    where every face, frame and light is
+    frontPanels.js  instrument panels, centre stack, knee panels, vertical consoles
+    consoles.js     the side consoles and the levers on them
+    shell.js        tub, coaming, windscreen frame, canopy, seat, stick
+    instruments.js  what every needle, tape and lamp reads
+    displays.js     the VDI and the HSD
   hud/
-    HUD.js          canvas HUD, ball, AoA indexer
-    combiner.js     how big the glass is, and where
+    HUD.js          the windscreen HUD, the overlay of the outside views, the ball
+    combiner.js     where the HUD is, what trims it, where each symbol goes
+    strokeFont.js   the lettering of a display that draws with a beam
     cockpitProbe.js   finds the crew stations in a downloaded model
   ui/Guidance.js    the card, the checklist, the phase strip, the debrief
   fdm/data/         the JSBSim aircraft XML, kept as the aerodynamic source

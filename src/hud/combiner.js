@@ -1,192 +1,234 @@
 /**
- * The HUD combiner: where the symbology is allowed to be.
+ * Where the head-up display is, how big it is, and where each thing on it goes.
  *
- * WHY THIS EXISTS
- * A head-up display is a small piece of glass. The symbology on it is
- * collimated — focused at infinity, so it overlays the outside world without
- * your eyes having to refocus — and the price of that is a field of view set by
- * the optics, not by the size of your monitor. On an F-14 it is about twenty
- * degrees. Everything the HUD wants to tell you has to fit inside that, which
- * is why real HUD symbology is so spare, and why pilots talk about losing the
- * ball off the top of the HUD.
+ * The F-14A and B have no combiner glass. The projector sits under the
+ * glareshield and throws the picture straight onto the flat centre pane of the
+ * windscreen, so two edges trim what the pilot sees: the round field of view of
+ * the projector's lens, and the opening in the heavy frame round the pane.
+ * Whatever is outside either one is simply not there.
  *
- * Drawn edge to edge across the screen instead, the same symbology is a game
- * overlay: the airspeed sits out by your left knee, the pitch ladder spans
- * ninety degrees of sky, and the one skill the display is supposed to build —
- * flying the aeroplane by what is inside that small bright rectangle — is not
- * being practised at all.
+ * TWO PROPERTIES FALL OUT OF THAT
  *
- * TWO PROPERTIES FALL OUT OF DOING IT PROPERLY
+ * It moves when you look around. The pane is bolted to the aeroplane, so
+ * turning your head slides the symbology across the view and eventually out of
+ * it. Look over your shoulder at the boat in the break and there is no HUD,
+ * which is exactly the situation a real pilot is in.
  *
- * It moves when you look around. The combiner is fixed to the aeroplane, so
- * turning your head slides the symbology across the windscreen and eventually
- * off it. Look over your shoulder at the boat in the break and the HUD is
- * simply not there, which is exactly the situation a real pilot is in.
+ * It scales when you zoom, because every size in here is an angle.
  *
- * It scales when you zoom. Angular size is angular size: narrow the field of
- * view and the combiner covers more of the screen, because you are magnifying
- * the world it is drawn over along with everything else.
- *
- * No three.js in here — the projection needs a camera, but the sizing is
- * trigonometry and it is worth being able to test it without a GPU.
+ * No three.js in here: these are numbers, and `npm test` checks them without a
+ * GPU. Angles are degrees, right and up; `[u, v]` pairs are tangents.
  */
+
+const RAD = Math.PI / 180
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi)
+
+/** The projector's field of view: a circle, this many degrees across. */
+export const HUD_FIELD_DEG = 20
 
 /**
- * Field of view of the combiner, degrees.
+ * How far the aircraft symbol, and the middle of the field with it, sit below
+ * the aeroplane's datum line.
  *
- * This is the INSTANTANEOUS field — the angle the glass subtends from where the
- * pilot's eyes actually are — and not the total optical field, which on the
- * F-14's AN/AVG-8 VDIG is around 20 degrees. The two are different numbers for
- * a real reason: the total field is what the optics can project, and you get to
- * the edges of it by moving your head about the eye box. What you see sitting
- * still is bounded by the frame of the glass, and that is the one that decides
- * how much of the screen the symbology may occupy.
+ * Five degrees, and this is the number that makes an F-14 HUD an F-14 HUD. The
+ * pitch lines are measured from the SYMBOL, so symbol and lines come down
+ * together: against each other they read true pitch, but the horizon line on the
+ * glass lies five degrees under the horizon outside. It is an attitude
+ * indicator held up in front of you, not a ladder painted on the world. The
+ * velocity vector is the exception - it is laid on the real point you are going
+ * to - and because the field is tipped down with the symbol, the vector is
+ * comfortably on the glass on an approach, eleven degrees below the nose.
  *
- * 17.8 degrees, because that is what the combiner in this particular model
- * subtends from this particular design eye — measured off the aeroplane rather
- * than picked to look right. Change the aircraft model and this is the number
- * to re-measure, along with HUD_ASPECT and HUD_BORESIGHT_BIAS below.
+ * Set this to zero and the lines become conformal, and the aeroplane something
+ * other than a Tomcat.
  */
-export const HUD_FOV_DEG = 17.8
+export const HUD_DEPRESSION_DEG = 5
 
 /**
- * How much wider the glass is than it is tall.
- *
- * A combiner is a rectangular plate, not a porthole. The circular version of
- * this was wrong twice over: it left the widest part of the glass — the top and
- * bottom corners, where a HUD puts its heading scale and its airspeed — unused,
- * and it trimmed the symbology on a curve no real frame has.
- *
- * 1.14, measured off the plate in the model. It also lands the horizontal field
- * at 20.3 degrees, which is within a rounding error of the AN/AVG-8's quoted
- * 20 — two numbers agreeing from opposite directions is a decent sign the
- * geometry is right rather than merely tuned.
+ * The hole in the windscreen frame, seen from the seat: a tall, nearly round
+ * opening whose foot is out of sight behind the glareshield and whose head runs
+ * up to the canopy bow, with only a finger of metal between the two. It is widest
+ * just above the ship on an approach, and that is what keeps the lens in the pane
+ * until half a second before the ramp.
  */
-export const HUD_ASPECT = 1.14
+export const OPENING = { centreDeg: -5, halfWDeg: 12.4, halfHDeg: 21.6, power: 2.5 }
 
 /**
- * Depression of the combiner's optical axis below the fuselage reference line,
- * degrees.
- *
- * A HUD is not aimed straight down the aeroplane's nose. The axis is tilted
- * down a little, because everything a pilot uses it for — the aim point, the
- * flight path, the runway — is below the nose rather than above it, and a glass
- * centred on the waterline wastes its top half on empty sky.
- *
- * 0.8 degrees, which is what this model's plate does: its top edge sits just
- * under the canopy bow and its bottom runs down to the glare shield.
- *
- * It is not enough to get everything on the glass, and that is not a bug in the
- * number. On speed the Tomcat carries about 7.8 degrees of pitch on a 3.5
- * degree flight path, so the flight path marker sits ELEVEN degrees below the
- * nose — below the bottom edge of a 17.8 degree combiner however it is aimed.
- * That is a real property of a real aeroplane, and it is why an F-14 approach
- * is flown on the indexer and the ball rather than on the HUD. What the display
- * owes the pilot is to be honest about it: see the caged marker in HUD.js.
+ * The outside of the same frame: legs as wide as a hand, a head hardly there.
+ * The legs draw in as they go down the nose.
  */
-export const HUD_DEPRESSION_DEG = 0.8
-
-/** Corner radius, as a fraction of the glass's half-height. */
-export const HUD_CORNER = 0.34
-
-/** @deprecated the old name, kept so nothing silently reads undefined. */
-export const HUD_TOTAL_FOV_DEG = HUD_FOV_DEG
+export const FRAME = { centreDeg: -5, halfWDeg: 17.2, halfHDeg: 25, power: 2.7 }
 
 /**
- * HALF-HEIGHT of the combiner on screen, pixels.
- *
- * Straight perspective: the screen height subtends the camera's vertical field
- * of view, so an angle maps to pixels through the ratio of half-angle tangents.
- * Using degrees-per-pixel directly is the tempting shortcut and it is wrong
- * everywhere except the exact centre of the screen — which is the one place the
- * HUD is not, as soon as the pilot looks anywhere.
- *
- * @param {number} cameraFovDeg the camera's VERTICAL field of view
- * @param {number} screenH pixels
- * @param {number} hudFovDeg the VERTICAL field, total rather than half
+ * A point on one of those two outlines, as tangents. `a` runs from 0 at the
+ * right, up over the top, to 2 pi.
  */
-export function hudRadiusPx(cameraFovDeg, screenH, hudFovDeg = HUD_FOV_DEG) {
-  const halfCam = Math.tan((cameraFovDeg * Math.PI) / 360)
-  const halfHud = Math.tan((hudFovDeg * Math.PI) / 360)
-  return (screenH / 2) * (halfHud / halfCam)
+export function outline(shape, a) {
+  const c = Math.cos(a)
+  const s = Math.sin(a)
+  const p = 2 / shape.power
+  let x = Math.sign(c) * Math.pow(Math.abs(c), p) * shape.halfWDeg
+  const y = shape.centreDeg + Math.sign(s) * Math.pow(Math.abs(s), p) * shape.halfHDeg
+  if (shape === FRAME && y < -3) x *= 1 - 0.011 * Math.min(-3 - y, 12)
+  // Nothing of the pane goes on down past the deck it stands on.
+  return [Math.tan(x * RAD), Math.tan(Math.max(y, -16.5) * RAD)]
+}
+
+/** Is a direction (degrees from the datum line) inside the opening? */
+export function inOpening(azDeg, elDeg, grow = 0) {
+  const x = Math.abs(azDeg) / (OPENING.halfWDeg + grow)
+  const y = Math.abs(elDeg - OPENING.centreDeg) / (OPENING.halfHDeg + grow)
+  return Math.pow(x, OPENING.power) + Math.pow(y, OPENING.power) < 1
+}
+
+/** Is a direction inside the projector's field? */
+export const inField = (azDeg, elDeg) => Math.hypot(azDeg, elDeg + HUD_DEPRESSION_DEG) < HUD_FIELD_DEG / 2
+
+/* ------------------------------------------------------------------ *
+ *  The landing format                                                  *
+ * ------------------------------------------------------------------ */
+
+/**
+ * Where everything sits, in degrees from the aircraft symbol, right and up.
+ *
+ * There is no airspeed on this display and no barometric altitude, and that is
+ * not an omission: the F-14 put those on dials. LDG gives you heading, attitude,
+ * where you are going, how the wing is doing, how fast you are sinking and how
+ * high the radar says you are.
+ */
+export const LDG = {
+  /** Height of a figure, and of the smaller ones on the pitch lines. */
+  digit: 0.85,
+  small: 0.5,
+  heading: { y: 5.4, labelY: 6.25, caretY: 4.95, perDeg: 0.232, marks: 7, stepDeg: 5 },
+  /** Three thousand feet a minute, up at the top, in thousands. */
+  vsi: { x: -5.2, labelX: -5.85, perThousand: 1.73, dots: 7, stepFpm: 500, maxFpm: 1500 },
+  /** Fourteen hundred feet of it; 1 is level with the symbol. */
+  ralt: { x: 5.2, labelX: 5.75, perThousand: 4.3, dots: 8, stepFt: 200, level: 1000, maxFt: 2000 },
+  /** Pitch lines: from the gap in the middle out to the figures. */
+  line: { inner: 0.5, outer: 3.85 },
+  symbol: { inner: 0.55, outer: 1.75, leg: 0.55 },
+  /** The E, under the left wing, and how far it moves for a unit of AoA. */
+  bracket: { x: -1.1, arm: 0.32, half: 0.58, perUnit: 0.3, max: 2 },
+  vector: { r: 0.32, wing: 0.95, tail: 0.75 },
+}
+
+/** Degrees of the seven heading marks: every five, nearest the nose first out. */
+export function headingMarks(headingDeg) {
+  const { marks, stepDeg, perDeg } = LDG.heading
+  const near = Math.round(headingDeg / stepDeg) * stepDeg
+  const half = (marks - 1) / 2
+  return Array.from({ length: marks }, (_, i) => {
+    const deg = near + (i - half) * stepDeg
+    const x = (deg - headingDeg) * perDeg
+    const hdg = ((deg % 360) + 360) % 360
+    // Only the figures that fit on the scale whole: past that they run into the
+    // ones on the end of a pitch line.
+    return { deg: hdg, x, label: hdg % 10 === 0 && Math.abs(deg - headingDeg) < 12.5 ? String(hdg / 10) : null }
+  })
 }
 
 /**
- * The glass itself: a rounded rectangle, centred on the boresight.
+ * The parts of the glass that belong to the heading scale, each as [left, bottom,
+ * right, top] in degrees from the symbol: the scale, and the caret hanging under
+ * it. Pitch lines stop at the edge of them.
  *
- * @param {number} halfHeightPx from `hudRadiusPx`
+ * Something is always coming through there: a line every five degrees of nose,
+ * and in level flight and again in the groove one of them lies right across the
+ * figures. The aeroplane lets it, and a pilot has the eyes for it; at the size
+ * a window gives it, 23 24 25 turns into a smear, so here the scale wins.
  */
-export function combinerRect(halfHeightPx) {
-  return {
-    halfW: halfHeightPx * HUD_ASPECT,
-    halfH: halfHeightPx,
-    corner: halfHeightPx * HUD_CORNER,
-    /** Screen-down offset from the boresight to the centre of the glass. */
-    centreDy: (HUD_DEPRESSION_DEG * (2 * halfHeightPx)) / HUD_FOV_DEG,
-    /** Pixels per degree on the glass, which several callers want. */
-    pxPerDeg: (2 * halfHeightPx) / HUD_FOV_DEG,
+export function headingBand({ spread, digitPx, smallPx, headingY }, ppd) {
+  const H = LDG.heading
+  // Never less than a couple of beam widths, whatever a degree is worth here.
+  const air = Math.max(0.22, 3 / ppd)
+  const x = (H.marks / 2) * H.stepDeg * H.perDeg * spread + air
+  // Above the scale there is room for the figures under a line as well, so that
+  // a line coming down the glass goes out with its number and not after it.
+  const y = (H.y - 0.2) * spread - air
+  const c = 0.27 * spread + air
+  return [[-x, y, x, headingY + (digitPx / 2 + smallPx) / ppd + 0.18 + air], [-c, (H.caretY - 0.5) * spread - air, c, y]]
+}
+
+/**
+ * What is left of the line from a to b outside a box, as [from, to] fractions of
+ * its length: all of it, one end, both ends, or nothing.
+ */
+export function outside([ax, ay], [bx, by], [l, b, r, t]) {
+  let from = 0
+  let to = 1
+  for (const [p, d, lo, hi] of [[ax, bx - ax, l, r], [ay, by - ay, b, t]]) {
+    if (Math.abs(d) < 1e-9) {
+      if (p <= lo || p >= hi) return [[0, 1]]
+      continue
+    }
+    const k = [(lo - p) / d, (hi - p) / d]
+    from = Math.max(from, Math.min(...k))
+    to = Math.min(to, Math.max(...k))
   }
+  if (from >= to) return [[0, 1]]
+  return [[0, from], [to, 1]].filter(([a, c]) => c - a > 1e-6)
 }
 
+/** Height of the vertical speed caret, degrees from the symbol. */
+export const vsiY = (fpm) => (clamp(fpm, -LDG.vsi.maxFpm, LDG.vsi.maxFpm) / 1000) * LDG.vsi.perThousand
+
+/** Height of the radar altitude caret, degrees from the symbol. */
+export const raltY = (ft) => ((clamp(ft, 0, LDG.ralt.maxFt) - LDG.ralt.level) / 1000) * LDG.ralt.perThousand
+
 /**
- * The rectangle the fixed symbology is laid out in, just inside the glass.
+ * Where the middle bar of the E is, degrees from the aircraft symbol's wing.
  *
- * Inset by a few per cent rather than flush, because symbology that touches the
- * frame reads as clipped even when it is not — and because the corners are
- * rounded, so the extreme top and bottom of the tapes have less width available
- * than the middle does.
+ * Against the WING, not the velocity vector: level with it is on speed. Slow -
+ * too many units - and the E sinks, so the wing stands above it and the nose
+ * wants to come down.
  */
-export function layoutBox(rect) {
-  return { w: rect.halfW * 1.92, h: rect.halfH * 1.74 }
-}
+export const bracketY = (units, onSpeed) => clamp((onSpeed - units) * LDG.bracket.perUnit, -LDG.bracket.max, LDG.bracket.max)
+
+/** The pitch lines: every five degrees to thirty, then every ten. */
+export const PITCH_LINES = [
+  ...[-90, -80, -70, -60, -50, -40],
+  ...Array.from({ length: 13 }, (_, i) => -30 + i * 5),
+  ...[40, 50, 60, 70, 80, 90],
+]
+
+/* ------------------------------------------------------------------ *
+ *  On screen                                                           *
+ * ------------------------------------------------------------------ */
 
 /**
- * Is any of the combiner on screen?
+ * Pixels to a degree at the middle of the view.
  *
- * Used to skip the whole HUD when the pilot is looking over their shoulder,
- * which is both faster and the reason a clipped-away HUD does not leave a
- * stray tape hanging at the edge of the canopy.
+ * Straight perspective, so it goes through the tangent of the half angle.
+ * Dividing the window's height by the field of view is the tempting shortcut,
+ * and it is wrong.
  */
-export function combinerOnScreen(cx, cy, rect, w, h) {
-  return (
-    cx + rect.halfW > 0 &&
-    cx - rect.halfW < w &&
-    cy + rect.halfH > 0 &&
-    cy - rect.halfH < h
-  )
+export function pxPerDeg(cameraFovDeg, screenH) {
+  return ((screenH / 2) * Math.tan(RAD)) / Math.tan((cameraFovDeg * RAD) / 2)
 }
 
 /**
- * Trace a rounded rectangle onto a 2D context.
+ * What the size of the window does to the format.
  *
- * Written out rather than using `CanvasRenderingContext2D.roundRect`, which is
- * recent enough that a browser one release behind would silently throw and take
- * the whole HUD with it.
+ * On a desk nothing: every angle is the aeroplane's. On a telephone a figure at
+ * its true size is five pixels tall, so the fixed scales are spread about the
+ * symbol until they fill the field, and the figures are allowed to grow a little
+ * more than the spaces between them. The pitch lines and the velocity vector are
+ * measurements, and are never touched.
+ *
+ * @param {number} ppd pixels to a degree
  */
-export function roundedRectPath(g, cx, cy, halfW, halfH, corner) {
-  const r = Math.min(corner, halfW, halfH)
-  const l = cx - halfW
-  const t = cy - halfH
-  const right = cx + halfW
-  const b = cy + halfH
-  g.beginPath()
-  g.moveTo(l + r, t)
-  g.lineTo(right - r, t)
-  g.arcTo(right, t, right, t + r, r)
-  g.lineTo(right, b - r)
-  g.arcTo(right, b, right - r, b, r)
-  g.lineTo(l + r, b)
-  g.arcTo(l, b, l, b - r, r)
-  g.lineTo(l, t + r)
-  g.arcTo(l, t, l + r, t, r)
-  g.closePath()
-}
-
-/**
- * How much of the combiner is filled by a symbol at a given angle off
- * boresight, as a fraction of the radius. Anything at or past 1 is off the
- * glass and must not be drawn.
- */
-export function offBoresightFraction(angleDeg, hudFovDeg = HUD_FOV_DEG) {
-  return Math.abs(angleDeg) / (hudFovDeg / 2)
+export function fitting(ppd) {
+  const spread = clamp(8.6 / (LDG.digit * ppd), 1, 1.27)
+  const digitPx = Math.max(LDG.digit * spread * ppd, 8)
+  const H = LDG.heading
+  return {
+    spread,
+    digitPx,
+    // Where the heading figures go, in degrees on the glass: where they belong,
+    // or a pixel and a half clear of the marks if they have had to grow.
+    headingY: Math.max(H.labelY * spread, (H.y + 0.2) * spread + (digitPx / 2 + 1.5) / ppd),
+    smallPx: Math.max(LDG.small * ppd, 6.4),
+    linePx: clamp(0.115 * ppd, 1.25, 3),
+  }
 }

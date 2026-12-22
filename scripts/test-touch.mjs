@@ -100,7 +100,7 @@ function rig(startLeg = 'INITIAL') {
     const scaled = DT * trainer.timeScale
     carrier.update(scaled)
     rails.step(scaled)
-    controls.update(DT)
+    controls.update(DT, rails.state.weightOnWheels)
     controls.writeInto(rails.state)
     trainer.update(DT, rails, controls)
     const g = trainer.snapshot(rails, controls)
@@ -191,6 +191,15 @@ console.log('\n--- one tap is one item ---')
   truthy(r.controls.gearCmd === 1, 'a button works from a keyboard or a screen reader')
   r.touch.keys.gearUp.fire('click', { detail: 1 })
   truthy(r.controls.gearCmd === 1, 'and the click after a real tap is not a second press')
+}
+
+console.log('\n--- the gauges button ---')
+{
+  const r = rig()
+  r.touch.glance.fire('pointerdown')
+  r.touch.glance.fire('pointerup')
+  truthy(r.pressed.join() === 'glance', 'one tap is one glance')
+  truthy(r.controls.press('glance') === null, 'which the aeroplane knows nothing about')
 }
 
 console.log('\n--- the drawer is a grid ---')

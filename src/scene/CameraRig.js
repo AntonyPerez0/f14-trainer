@@ -8,7 +8,9 @@ import { headSwayM, setHead, stepHead } from './headLag.js'
 import {
   applyDrag,
   applyZoom,
+  between,
   makeAllViewStates,
+  makeGlance,
   orbitOffset,
   recentre,
 } from './viewControl.js'
@@ -82,6 +84,11 @@ export class CameraRig {
      */
     this.views = makeAllViewStates()
 
+    /** Head down at the gauges, and how far down it has got. */
+    this.glancing = false
+    this._glance = makeGlance(this.views.cockpit)
+    this._glanceK = 0
+
     this._pos = new THREE.Vector3()
     this._target = new THREE.Vector3()
     this._up = new THREE.Vector3(0, 1, 0)
@@ -112,7 +119,21 @@ export class CameraRig {
   setView(view) {
     if (this.view === view) return
     this.view = view
+    // Coming back to the cockpit is coming back to looking out of it.
+    this.glancing = false
+    this._glanceK = 0
     this.snap()
+  }
+
+  /**
+   * Eyes down to the gauges, or back up to wherever they were. The glance is a
+   * look of its own, so a drag while you are down there moves the glance, and
+   * letting go of it still puts you back on the ship.
+   */
+  toggleGlance() {
+    this.glancing = !this.glancing
+    if (this.glancing) this._glance = makeGlance(this.views.cockpit)
+    return this.glancing
   }
 
   /**
@@ -126,6 +147,7 @@ export class CameraRig {
 
   /** Look state for the view currently selected. */
   get look() {
+    if (this.glancing) return this._glance
     return this.views[VIEW_KEYS[this.view]]
   }
 
@@ -209,7 +231,9 @@ export class CameraRig {
     this.camera.quaternion.setFromEuler(this._euler)
     // Look-around is applied in the head's own frame, so looking left while
     // inverted does what your neck would do.
-    const look = this.look
+    this._glanceK = damp(this._glanceK, this.glancing ? 1 : 0, 9, dt)
+    if (Math.abs(this._glanceK - Math.round(this._glanceK)) < 0.002) this._glanceK = Math.round(this._glanceK)
+    const look = between(this.views.cockpit, this._glance, this._glanceK)
     this.camera.rotateY(look.yaw)
     this.camera.rotateX(look.pitch)
     this.camera.fov = look.fov
@@ -398,6 +422,7 @@ export class CameraRig {
 
   /** Num 5. Recentres the view you are IN, and leaves the others alone. */
   recentreLook() {
+    this.glancing = false
     recentre(this.look)
   }
 

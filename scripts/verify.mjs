@@ -606,7 +606,7 @@ console.log('\nScene-graph ownership')
       ['src/scene/ModelOverrides.js', 'applyState', ['src/scene/SceneRoot.js']],
       ['src/scene/CameraRig.js', '_orbitAround', ['src/scene/CameraRig.js']],
       ['src/scene/CameraRig.js', '_aimed', ['src/scene/CameraRig.js']],
-      ['src/hud/HUD.js', '_combiner', ['src/hud/HUD.js']],
+      ['src/hud/HUD.js', '_windscreen', ['src/hud/HUD.js']],
     ]
     for (const [where, name, callers] of wiring) {
       const called = callers.some((f) => {

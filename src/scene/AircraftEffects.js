@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 
+import { aoaLamps } from '../cockpit/indexer.js'
 import { AIRCRAFT } from '../config/constants.js'
 import { clamp, damp } from '../util/units.js'
 import { HOOK_POINT } from './AirframeRig.js'
@@ -633,12 +634,14 @@ export class AircraftEffects {
       set(3, 1, 0.04, 0.02, beat(0) * 1.6)
       set(4, 1, 0.04, 0.02, beat(0.5) * 1.6)
       // The approach light. Green for slow, amber for on speed, red for fast:
-      // the same three colours as the indexer in front of the pilot, turned
-      // round for the LSO. It needs the gear down, like the real one.
-      const err = (s.aoaUnits ?? 15) - AIRCRAFT.ONSPEED_AOA_UNITS
-      const on = (s.gearNorm ?? 0) > 0.98 && flying ? 1 : 0
-      if (Math.abs(err) <= AIRCRAFT.AOA_DONUT_BAND) set(5, 1, 0.52, 0.06, on)
-      else if (err > 0) set(5, 0.05, 1, 0.3, on)
+      // the same thresholds as the indexer in front of the pilot, turned round
+      // for the LSO. It needs the gear down, like the real one, and it flashes
+      // at him if the hook is not down with it.
+      const { light } = aoaLamps(s.aoaUnits ?? 15)
+      const hook = (s.hookNorm ?? 1) > 0.98 || t % 0.7 < 0.42
+      const on = (s.gearNorm ?? 0) > 0.98 && flying && hook ? 1 : 0
+      if (light === 'amber') set(5, 1, 0.52, 0.06, on)
+      else if (light === 'green') set(5, 0.05, 1, 0.3, on)
       else set(5, 1, 0.05, 0.03, on)
       this._lampAt.needsUpdate = true
       this._lampGlow.needsUpdate = true

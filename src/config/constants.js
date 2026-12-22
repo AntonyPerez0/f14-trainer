@@ -61,9 +61,9 @@ export const AIRCRAFT = {
   /** On-speed approach AoA. Everything in the trainer is built around this. */
   ONSPEED_AOA_UNITS: 15.0,
   /** Indexer tolerance: inside this band the doughnut is lit, alone. */
-  AOA_DONUT_BAND: 0.6,
-  /** Outside this the chevron is solid rather than flashing. */
-  AOA_CHEVRON_BAND: 2.2,
+  AOA_DONUT_BAND: 0.5,
+  /** Outside this the doughnut goes out and leaves the chevron by itself. */
+  AOA_CHEVRON_BAND: 1.0,
 
   /**
    * Vertical distance from the pilot's eye to the hook point when on-speed.

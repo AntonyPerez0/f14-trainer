@@ -65,6 +65,9 @@ export class PilotControls {
     this.ballCalled = false
     this.ballCallAt = null
 
+    /** Weight on the wheels. The aeroplane says so, see update(). */
+    this.onDeck = false
+
     this._held = new Set()
   }
 
@@ -127,6 +130,7 @@ export class PilotControls {
 
       case 'autoThrottle':
         if (this.gearCmd < 0.5) return 'GEAR FIRST'
+        if (this.onDeck) return 'NOT ON DECK'
         this.apcEngaged = !this.apcEngaged
         return this.apcEngaged ? 'AUTO THROTTLE ENGAGED' : 'AUTO THROTTLE OFF'
 
@@ -183,7 +187,17 @@ export class PilotControls {
     this.hookNorm = this.hookCmd
   }
 
-  update(dt) {
+  /**
+   * @param {number} dt
+   * @param {boolean} [onDeck] weight on the wheels
+   */
+  update(dt, onDeck = false) {
+    // A solenoid holds the throttle mode switch in AUTO, and weight on the
+    // wheels cuts it: the switch springs back to BOOST and the levers are yours,
+    // which is as well, because the next thing you do is push them to the stop.
+    this.onDeck = onDeck
+    if (onDeck) this.apcEngaged = false
+
     const move = (now, cmd, seconds) => {
       const rate = dt / Math.max(seconds, 0.01)
       return clamp(now + clamp(cmd - now, -rate, rate), 0, 1)

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 
-import { SILL } from './pitLayout.js'
+import { LIP_Z, SILL } from './pitLayout.js'
 
 /**
  * One material for everything solid in the cockpit.
@@ -256,7 +256,7 @@ const FRAG_PARS = /* glsl */ `
     }
     // The glareshield, from underneath.
     float g = (0.99 - p.y) / (abs(d.y) < 1e-3 ? 1e-3 : d.y);
-    if (p.y < 0.985 && d.y > 0.0) open *= 1.0 - pitInside(p.xz + d.xz * g, vec2(-0.41, -8.1), vec2(0.41, -7.6), 0.012 + blur * g);
+    if (p.y < 0.985 && d.y > 0.0) open *= 1.0 - pitInside(p.xz + d.xz * g, vec2(-0.33, -8.1), vec2(0.33, ${F(LIP_Z)}), 0.012 + blur * g);
     return open;
   }
 `

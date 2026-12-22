@@ -1,4 +1,4 @@
-import { clamp } from '../util/units.js'
+import { DEG, clamp } from '../util/units.js'
 
 /**
  * Where the camera is pointing, per view, and how the mouse moves it.
@@ -40,14 +40,21 @@ export const CONTROL = {
 /**
  * Per-view defaults and limits.
  *
- * `yaw` and `pitch` are radians of user offset and always start at zero, so
- * "recentre" means "set them to zero" in every view and needs no special cases.
+ * `yaw` and `pitch` are radians of user offset. Where a view starts from is part
+ * of this table, so "recentre" means "back to the table" in every view and needs
+ * no special cases.
  */
 export const VIEW_SETUP = {
   cockpit: {
     control: CONTROL.ANGULAR,
     fov: 58,
     fovRange: [32, 78],
+    // Eyes a little below the nose. There is no airspeed and no altitude on
+    // this HUD, so the picture has to have the dials in it, and at this angle
+    // the bottom edge is just under the altimeter. It costs nothing you need:
+    // on an approach the ship is eleven degrees below the nose, so this also
+    // puts the ball in the middle instead of at the bottom.
+    pitch: -10 * DEG,
     // A near plane is a plane, so it slices geometry the moment you turn
     // toward it — structure a foot from your shoulder is comfortably beyond a
     // 0.28 m near plane when you are looking ahead, and inside it when you look
@@ -132,6 +139,27 @@ export function makeViewState(key) {
     fov: s.fov,
     near: s.near ?? 0.5,
   }
+}
+
+/**
+ * The glance at the gauges: head down and leaned in a little, far enough that
+ * the airspeed, the altimeter and the AoA tape are in the middle of the picture
+ * and no further than keeps the ship under the top edge of it all the way down
+ * the groove. That is the whole trick of an instrument scan.
+ */
+export const GLANCE = { pitch: -24 * DEG, fov: 50 }
+
+/** A fresh glance: a look of its own, so moving it does not move where you were. */
+export const makeGlance = (from) => ({
+  ...makeViewState('cockpit'),
+  pitch: GLANCE.pitch,
+  fov: Math.min(from.fov, GLANCE.fov),
+})
+
+/** Part way from one look to another: `k` is 0 at `a` and 1 at `b`. */
+export function between(a, b, k) {
+  const mix = (key) => a[key] + (b[key] - a[key]) * k
+  return { yaw: mix('yaw'), pitch: mix('pitch'), fov: mix('fov'), near: a.near }
 }
 
 /** Every view's state, keyed the same way as VIEW_SETUP. */

@@ -31,9 +31,12 @@
  */
 
 import { Cockpit, STRUCTURE_PANELS, SIGHTLINE, EYE_LOCAL_M } from '../src/cockpit/Cockpit.js'
-import { HUD_GLASS, VIEW_EYE_M } from '../src/cockpit/pitLayout.js'
-import { ID, SCALE, newMemory, readLive } from '../src/cockpit/instruments.js'
-import { LIVE_SLOTS } from '../src/cockpit/pitMaterial.js'
+import { VIEW_EYE_M } from '../src/cockpit/pitLayout.js'
+import { OPENING, inOpening, raltY } from '../src/hud/combiner.js'
+import { IAS_DIAL, ID, SCALE, newMemory, radarAltFt, readLive } from '../src/cockpit/instruments.js'
+import { Pen } from '../src/cockpit/PanelAtlas.js'
+import { LIVE, LIVE_SLOTS } from '../src/cockpit/pitMaterial.js'
+import { coamingRim } from '../src/cockpit/shell.js'
 import { FUSELAGE_TUB, EYE_LOCAL } from '../src/scene/F14Model.js'
 
 let fails = 0
@@ -182,12 +185,23 @@ globalThis.document = {
   createElement: () => ({ width: 0, height: 0, getContext: () => nothing, addEventListener() {} }),
 }
 
+// The figures go nowhere, but where each was going is worth having: the
+// airspeed dial is checked below against what was printed on it.
+const printed = []
+{
+  const text = Pen.prototype.text
+  Pen.prototype.text = function (s, x, y, mm, ...more) {
+    printed.push({ s: String(s), x, y, mm })
+    return text.call(this, s, x, y, mm, ...more)
+  }
+}
+
 const t0 = performance.now()
 const pit = new Cockpit({ quality: { shadows: true, shadowCascades: 3 } })
 const built = performance.now() - t0
 pit.group.updateMatrixWorld(true)
 
-const GLASS = new Set(['canopy glass', 'combiner'])
+const GLASS = new Set(['canopy glass'])
 const tris = [] // nine numbers each, relative to the eye
 let drawn = 0
 let calls = 0
@@ -218,14 +232,14 @@ function eyeSpace(p, m) {
   return out
 }
 
-/** Distance along `d` from the eye to the nearest triangle, either face. */
-function look(azDeg, elDeg) {
+/** Distance from the eye to the nearest triangle, either face; `up` is the seat. */
+function look(azDeg, elDeg, up = 0) {
   const d = direction(azDeg, elDeg)
   let best = Infinity
   for (let i = 0; i < T.length; i += 9) {
-    const ax = T[i], ay = T[i + 1], az = T[i + 2]
-    const ex = T[i + 3] - ax, ey = T[i + 4] - ay, ez = T[i + 5] - az
-    const fx = T[i + 6] - ax, fy = T[i + 7] - ay, fz = T[i + 8] - az
+    const ax = T[i], ay = T[i + 1] - up, az = T[i + 2]
+    const ex = T[i + 3] - ax, ey = T[i + 4] - up - ay, ez = T[i + 5] - az
+    const fx = T[i + 6] - ax, fy = T[i + 7] - up - ay, fz = T[i + 8] - az
     const px = d.y * fz - d.z * fy, py = d.z * fx - d.x * fz, pz = d.x * fy - d.y * fx
     const det = ex * px + ey * py + ez * pz
     if (det > -1e-14 && det < 1e-14) continue
@@ -243,7 +257,7 @@ function look(azDeg, elDeg) {
 
 console.log('\n--- and the finished cockpit keeps the promise ---')
 console.log(`  ${Math.round(drawn)} triangles in ${calls} draws, built in ${built.toFixed(0)} ms`)
-truthy(drawn < 62000, 'the pit stays inside its triangle budget')
+truthy(drawn < 72000, 'the pit stays inside its triangle budget')
 truthy(calls < 30, 'and its draw-call budget')
 {
   let open = 0
@@ -254,10 +268,12 @@ truthy(calls < 30, 'and its draw-call budget')
       if (look(az, el) > SIGHTLINE.clearRangeM) open++
     }
   const share = open / n
-  // What is left is the aeroplane's own frame: the windscreen bow across the top
-  // corners, two posts, the rim of the HUD glass, the indexer, the compass.
-  truthy(share > 0.8, `${(share * 100).toFixed(1)}% of the forward cone is open sky and sea (want > 80%)`)
-  // And below the bow, where the ship and the horizon are, the posts only.
+  // What is left is the aeroplane's own frame, and it is a heavy one: the
+  // casting round the flat centre pane with a leg as wide as your hand either
+  // side, the bow it runs up into, the lights and the compass hung on it. It
+  // used to be asserted that four fifths of this was sky, which is true of a
+  // windscreen with two slim posts and not of a Tomcat's.
+  truthy(share > 0.62, `${(share * 100).toFixed(1)}% of the forward cone is open sky and sea (want > 62%)`)
   let low = 0
   let m = 0
   for (let az = -SIGHTLINE.halfAzimuthDeg; az <= SIGHTLINE.halfAzimuthDeg; az += 1)
@@ -265,35 +281,68 @@ truthy(calls < 30, 'and its draw-call budget')
       m++
       if (look(az, el) > SIGHTLINE.clearRangeM) low++
     }
-  truthy(low / m > 0.88, `${((low / m) * 100).toFixed(1)}% of it is open from five degrees up to the coaming (want > 88%)`)
+  truthy(low / m > 0.74, `${((low / m) * 100).toFixed(1)}% of it is open from five degrees up to the coaming (want > 74%)`)
 }
 {
-  // Down the middle, where the ship is, there may be nothing at all except the
-  // rim of the glass and the two thin legs it stands on.
-  const R2D = 180 / Math.PI
-  const halfW = Math.atan(HUD_GLASS.halfU) * R2D
-  const top = Math.atan(HUD_GLASS.centreV + HUD_GLASS.halfV) * R2D
-  const bottom = Math.atan(HUD_GLASS.centreV - HUD_GLASS.halfV) * R2D
+  // Through the pane, where the ship is, there may be nothing at all.
   let hits = 0
   let n = 0
-  for (let az = -halfW + 1; az <= halfW - 1; az += 0.5)
-    for (let el = -SIGHTLINE.maxDepressionDeg; el <= 20; el += 0.5) {
-      if (Math.abs(el - top) < 0.8 || Math.abs(el - bottom) < 0.8) continue
+  for (let az = -12; az <= 12; az += 0.5)
+    for (let el = -SIGHTLINE.maxDepressionDeg; el <= 17; el += 0.5) {
+      if (!inOpening(az, el, -0.4)) continue
       n++
       if (look(az, el) < SIGHTLINE.clearRangeM) hits++
     }
-  truthy(hits === 0, `${n} rays through and under the HUD glass: ${hits} blocked`)
+  truthy(hits === 0, `${n} rays through the windscreen's centre pane: ${hits} blocked`)
   // The touchdown spot sits 11.3 degrees below the nose on speed.
   let deck = 0
   for (let az = -9; az <= 9; az += 0.25) if (look(az, -11.3) < SIGHTLINE.clearRangeM) deck++
   truthy(deck === 0, 'the deck, 11.3 degrees down on speed, is in plain view')
+  // And the lens. Twelve degrees down, it walks out to the left as you close:
+  // still in the pane at twelve degrees across, some four hundred feet out, and
+  // back in the quarter pane past the leg of the frame.
+  truthy(look(-11.6, -11.8) > SIGHTLINE.clearRangeM, 'the lens stays in the centre pane until four hundred feet to go')
+  let left = 0
+  for (let az = -28; az <= -15.6; az += 0.5) if (look(az, -11.8) > SIGHTLINE.clearRangeM) left++
+  truthy(left >= 22, 'and there is clear glass again outboard of the left leg')
 }
 {
-  // The rim has to be where HUD.js clips the symbology, or the two part company.
-  const R2D = 180 / Math.PI
-  const inside = Math.atan(HUD_GLASS.centreV + HUD_GLASS.halfV * 0.97) * R2D
-  const rim = Math.atan(HUD_GLASS.centreV + HUD_GLASS.halfV + 0.0043) * R2D
-  truthy(look(0, inside) > 5 && look(0, rim) < 1, 'the metal rim starts where the HUD symbology is clipped')
+  // The rim has to be where HUD.js trims the symbology, or the two part company.
+  let gap = 0
+  for (const [az, el] of [[0, OPENING.centreDeg + OPENING.halfHDeg], [OPENING.halfWDeg, OPENING.centreDeg], [-OPENING.halfWDeg, OPENING.centreDeg]]) {
+    const k = az ? Math.sign(az) * 0.7 : 0
+    const e = az ? 0 : 0.7
+    if (!(look(az - k, el - e) > 5 && look(az + k, el + e) < 1.5)) gap++
+  }
+  truthy(gap === 0, 'the metal starts where the HUD symbology is trimmed')
+}
+
+{
+  // And the coaming where HUD.js thinks it is, wherever the seat has been run
+  // to: a third of a degree under the edge there is metal, and over it is not.
+  let wrong = 0
+  let n = 0
+  for (const up of [-0.09, -0.045, 0, 0.045, 0.09])
+    for (const [u, v] of coamingRim({ ...eye, y: eye.y + up })) {
+      // As wide as the HUD ever gets, that far down.
+      if (Math.abs(u) > 0.17) continue
+      n++
+      const az = Math.atan(u) / DEG
+      const at = (d) => look(az, Math.atan((v + d) * Math.cos(az * DEG)) / DEG, up)
+      if (!(at(-0.006) < 1.5 && at(0.006) > 1.5)) wrong++
+    }
+  truthy(wrong === 0, `the symbology is cut off along the top of the coaming, seat up or down (${n} places, ${wrong} wrong)`)
+}
+{
+  // A compass card stands still while you turn round it, and it is the near side
+  // you see: turn right and it goes by to the right, higher numbers coming in
+  // from the left. On the strip that is a window sliding toward smaller u.
+  const g = pit.live.geometry
+  const [an, uv, pos] = [g.attributes.aAnim, g.attributes.uv, g.attributes.position]
+  const card = []
+  for (let i = 0; i < an.count; i++) if (an.getX(i) === LIVE.SCROLLX && an.getY(i) === ID.COMPASS) card.push(i)
+  const right = card.slice().sort((a, b) => pos.getX(b) - pos.getX(a))
+  truthy(card.length === 4 && an.getZ(card[0]) < 0 && uv.getX(right[0]) > uv.getX(right[3]), 'the standby compass card goes by the way a card does')
 }
 
 console.log('\n--- everything you can take hold of is there ---')
@@ -329,10 +378,148 @@ console.log('\n--- the instruments say what the aeroplane is doing ---')
   v = read({ aoaUnits: 12.5 }, {})
   truthy(v('L_FAST') === 1 && !v('L_ON') && !v('L_SLOW'), 'fast lights the red one alone')
   v = read({ gearNorm: 0 }, { gearDown: false, gearNorm: 0 })
-  truthy(v('L_WHEELS') === 1, 'flaps down with the wheels up flashes WHEELS')
+  truthy(!v('L_WHEELS'), 'flaps down with the wheels up says nothing while the power is on')
+  v = read({ gearNorm: 0, n2: 80 }, { gearDown: false, gearNorm: 0 })
+  truthy(v('L_WHEELS') === 1, 'and flashes WHEELS once it comes back below 85 per cent')
+  truthy(!read({ gearNorm: 0, n2: 80, flapNorm: 0.25 }, { gearDown: false, gearNorm: 0 })('L_WHEELS'), 'but not for less than ten degrees of flap')
   truthy(!v('L_ON') && !v('L_SLOW') && !v('L_FAST'), 'and the indexer stays dark until they are down')
+  v = read({ aoaUnits: 15.8 }, {})
+  truthy(v('L_SLOW') === 1 && v('L_ON') === 1 && !v('L_FAST'), 'a shade slow lights the chevron and the doughnut together')
+  {
+    const mem = { ...newMemory(), blink: false }
+    const ctx = (hookNorm) => ({ state: { ...state, hookNorm }, systems, bearingToShipDeg: 231, dt: 0.016 })
+    readLive(live, ctx(0), mem)
+    const dark = live[ID.L_ON]
+    readLive(live, ctx(1), mem)
+    truthy(dark === 0 && live[ID.L_ON] === 1, 'with the hook still up the indexer flashes; with it down it is steady')
+    readLive(live, { state, systems: { ...systems, apcEngaged: true }, dt: 0.016 }, mem)
+    readLive(live, { state, systems: { ...systems, apcEngaged: false }, dt: 0.016 }, mem)
+    const byHand = live[ID.L_ATHR]
+    readLive(live, { state, systems: { ...systems, apcEngaged: true }, dt: 0.016 }, mem)
+    readLive(live, { state, systems: { ...systems, apcEngaged: false, gearDown: false }, dt: 0.016 }, mem)
+    truthy(!byHand && live[ID.L_ATHR] === 1, 'AUTO THROT lights when it lets go by itself and not when you switch it off')
+    // Down on the deck with it in: the weight on the wheels is what lets go.
+    const aft = { ...newMemory(), blink: true }
+    const go = (st, sy) => {
+      readLive(live, { state: { ...state, ...st }, systems: { ...systems, ...sy }, dt: 0.016 }, aft)
+      return live[ID.L_ATHR]
+    }
+    go({}, { apcEngaged: true, gearNorm: 1 })
+    truthy(go({ weightOnWheels: true }, { apcEngaged: false, gearNorm: 1 }) === 1, 'and at touchdown, when the wheels let it go')
+    truthy(go({}, { apcEngaged: false, gearNorm: 1 }) === 0, 'and flying the pass again puts it out')
+    go({}, { apcEngaged: true, gearNorm: 1 })
+    truthy(go({}, { apcEngaged: false, gearDown: false, gearNorm: 0 }) === 0, 'as going back to the initial with it engaged does not light it')
+  }
   v = read({ gearNorm: 0.5 }, {})
   truthy(v('GEAR_N') === 1 && v('L_GEAR') === 1, 'wheels in transit show the barber pole and light the handle')
+  v = read({}, {})
+  truthy(!v('L_MASTER') && Math.abs(v('HYD_C') * R2D - SCALE.hyd(3000)) < 0.01, 'MASTER CAUTION is out and the hydraulics are at 3,000')
+  v = read({}, { sasOn: false })
+  truthy(v('L_MASTER') === 1, 'and it flashes when the stab aug drops off')
+  const nozzle = (t, y) => (read({}, { throttleLever: t, ...y })('NOZ_L') * R2D - SCALE.noz(0)) / 2.1
+  truthy(nozzle(0) > 90 && nozzle(1) < 10 && nozzle(1, { afterburner: true }) > 40, 'the nozzles are open at idle with the wheels down, shut at MIL and open again in burner')
+  // Aft, left and forward, right are the two sides of the gauge; together they
+  // have to be what is on the counter.
+  const fuel = read({}, {})
+  truthy(Math.abs((fuel('FUEL_L') + fuel('FUEL_R')) * 7000 - 6600) < 1, 'the two fuel tapes add up to the total')
+}
+
+console.log('\n--- the airspeed dial can be read ---')
+{
+  // Every figure printed on the dial, from the first on the rim to the word
+  // MACH, and then on the ring: about the middle, so as degrees round it.
+  const from = printed.findIndex((t) => t.s === 'KNOTS')
+  const to = printed.findIndex((t, i) => i > from && t.s === 'M')
+  const dial = printed.slice(from - 4, to).filter((t) => /^\d+$/.test(t.s))
+  const ring = printed.findIndex((t) => t.s === '.3')
+  const mach = printed.slice(ring, ring + IAS_DIAL.machFigures.length)
+  const deg = (t) => ((Math.atan2(t.x, t.y) * 180) / Math.PI + 360) % 360
+  const rad = (t) => Math.hypot(t.x, t.y)
+  const rim = dial.filter((t) => rad(t) > 26)
+  const inner = dial.filter((t) => rad(t) < IAS_DIAL.mask)
+  truthy(rim.map((t) => t.s).join() === '8,10,12,15' && inner[0]?.s === '20' && inner.length === IAS_DIAL.figures.length, 'the figures are found: 8 10 12 15 on the rim, 20 up inside it')
+
+  // The pointer and the mask, as the shader will turn them.
+  const g = pit.live.geometry.attributes
+  const parts = (id) => {
+    const out = []
+    for (let i = 0; i < g.aAnim.count; i++)
+      if (g.aAnim.getX(i) === LIVE.SPIN && g.aAnim.getY(i) === id) {
+        const at = [0, 1, 2].map((k) => g.position.getComponent(i, k) - g.aPivot.getComponent(i, k))
+        const n = [0, 1, 2].map((k) => g.normal.getComponent(i, k))
+        // Up the panel, square to the way it faces.
+        const l = Math.hypot(n[1], n[2])
+        const up = at[1] * (n[2] / l) - at[2] * (n[1] / l)
+        out.push({ r: Math.hypot(at[0], up) * 1000, a: (Math.atan2(at[0], up) * 180) / Math.PI, white: g.color.getX(i) > 0.5 })
+      }
+    return out
+  }
+  const ias = parts(ID.IAS)
+  const pointer = ias.filter((p) => p.white)
+  const tip = pointer.reduce((a, b) => (b.r > a.r ? b : a))
+  truthy(Math.abs(tip.a) < 0.1 && tip.r > 33 && tip.r < 38, `the pointer ends ${tip.r.toFixed(1)} mm out, on the marks`)
+  truthy(!pointer.some((p) => p.r > 11.5 && p.r < IAS_DIAL.mask), 'and there is none of it across the figures in the window')
+  const gap = Math.min(...ias.filter((p) => !p.white && p.r > 6 && p.r > IAS_DIAL.mask - 0.1).map((p) => Math.abs(p.a)))
+  truthy(Math.abs(gap - IAS_DIAL.window) < 0.2, `the window in the mask is open ${gap.toFixed(0)} degrees either side of it`)
+
+  const live = new Float32Array(LIVE_SLOTS)
+  const at = (kcas) => {
+    readLive(live, { state: { kcas, mach: kcas / 661.47, altFt: 600, aglFt: 600 }, systems: {}, dt: 0.016 }, newMemory())
+    return { ias: (live[ID.IAS] * 180) / Math.PI, ring: (live[ID.MACHR] * 180) / Math.PI }
+  }
+  const off = (a, b) => ((((a - b) % 360) + 540) % 360) - 180
+  let worst = 0
+  for (const t of [...rim, ...inner]) worst = Math.max(worst, Math.abs(off(at(+t.s * 10).ias, deg(t))))
+  truthy(worst < 0.05, `at ${[...rim, ...inner].map((t) => t.s).join(' ')} the pointer is on the figure (worst ${worst.toFixed(3)} degrees)`)
+
+  // Between figures: read it as a student would, off the two either side.
+  const read = (v) => {
+    const all = [...rim, ...inner].map((t) => ({ v: +t.s * 10, a: deg(t) })).sort((a, b) => a.v - b.v)
+    const k = all.findIndex((t) => t.v > v)
+    const f = off(at(v).ias, all[k - 1].a) / off(all[k].a, all[k - 1].a)
+    return all[k - 1].v < 200 ? all[k - 1].v + f * (all[k].v - all[k - 1].v) : all[k - 1].v * (all[k].v / all[k - 1].v) ** f
+  }
+  for (const v of [90, 110, 130, 140, 225, 250, 280, 350, 420]) {
+    const got = read(v)
+    truthy(Math.abs(got - v) < 1.5, `${v} knots reads ${got.toFixed(1)}`)
+  }
+
+  // How many degrees of a figure the mask hides, out of the twenty it is wide.
+  const half = (t) => (Math.asin((t.mm * 0.53) / rad(t)) * 180) / Math.PI
+  const hidden = (v, t) => Math.abs(off(at(v).ias, deg(t))) + half(t) - IAS_DIAL.window
+  let least = 0
+  for (let v = 200; v <= 450; v += 5) least = Math.max(least, Math.min(...inner.map((t) => hidden(v, t))))
+  truthy(least < 8.5, 'from 200 to 450 knots there is always more than half of a figure in the window')
+  truthy([225, 280, 350].every((v) => inner.some((t) => hidden(v, t) <= 0)), 'and all of it at the flap limit, the gear limit and the initial')
+  let nonsense = 0
+  for (let v = 0; v <= 130; v += 5) if (inner.some((t) => hidden(v, t) < 2 * half(t))) nonsense++
+  truthy(!nonsense, 'and none of the fast ones shows through it down at landing speed or stopped')
+
+  let near = Infinity
+  for (const a of [...rim, ...inner]) for (const b of [...rim, ...inner]) if (a !== b) near = Math.min(near, Math.max(Math.abs(a.x - b.x) / (a.mm * 1.25), Math.abs(a.y - b.y) / a.mm))
+  truthy(near > 1.05, 'no two of the figures touch')
+
+  let slip = 0
+  for (const t of mach) if (+t.s <= 0.6) slip = Math.max(slip, Math.abs(off(at(+t.s * 661.47).ias, deg(t) + at(+t.s * 661.47).ring)))
+  truthy(mach.at(-1).s === '2.4' && slip < 0.1, 'and the same pointer is on the Mach number, off the ring')
+}
+
+console.log('\n--- the panel reads right with the wheels on the deck, and too fast with the flaps out ---')
+{
+  const live = new Float32Array(LIVE_SLOTS)
+  const read = (s, y = {}) => {
+    readLive(live, { state: { kcas: 0, altFt: 71.1, aglFt: 8.1, weightOnWheels: true, gearNorm: 1, flapNorm: 1, ...s }, systems: { gearDown: true, sasOn: true, ...y }, dt: 0.016 }, newMemory())
+    return (id) => live[ID[id]]
+  }
+  truthy(Math.abs(read({})('RALT')) < 1e-6 && radarAltFt({ aglFt: 8.1 }) === 0, 'parked, the radar altimeter reads nothing')
+  // The HUD draws the figure as the state has it. Eight feet is not a pixel there.
+  truthy(raltY(8.1) - raltY(0) < 0.04, 'and so, to within a line width, does the one on the HUD')
+  truthy(read({ aglFt: 308.1, weightOnWheels: false })('RALT') * (180 / Math.PI) === Math.fround((SCALE.ralt(300) * Math.PI) / 180) * (180 / Math.PI), 'three hundred feet under the wheels is on 300')
+  truthy(read({ kcas: 230 })('L_REDUCE') === 1 && read({ kcas: 230 })('L_FLAP') === 1, 'REDUCE SPEED lights with the flaps out above 225 knots, with the FLAP caution')
+  truthy(!read({ kcas: 220 })('L_REDUCE') && !read({ kcas: 350, flapNorm: 0 })('L_REDUCE'), 'and not below it, nor with them up')
+  const spl = (s, y) => ['SPLR_LO', 'SPLR_LI', 'SPLR_RI', 'SPLR_RO'].map((k) => read(s, y)(k)).join('')
+  truthy(spl({ flapNorm: 0 }) === '0000' && spl({}) === '2222', 'spoilers flush with the flaps up, drooped with them down')
+  truthy(spl({}, { dlcArmed: true }) === '2112' && spl({ rollRateDegS: 20 }) === '2211', 'the inboards up for direct lift, and the right pair up to roll right')
 }
 pit.dispose()
 

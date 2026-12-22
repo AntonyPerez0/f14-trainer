@@ -345,16 +345,19 @@
       }
       #touchdo.idle .key { border-color: rgba(127,165,150,0.3); }
 
-      #touchtoggle {
+      #touchtoggle, #touchglance {
         position: fixed; right: calc(10px + env(safe-area-inset-right));
         bottom: calc(12px + env(safe-area-inset-bottom));
-        z-index: 34; height: var(--bar); padding: 0 12px;
-        font-family: inherit; font-size: 9px; letter-spacing: 0.2em;
+        z-index: 34; height: var(--bar); width: 84px; padding: 0;
+        font-family: inherit; font-size: 9px; letter-spacing: 0.16em; text-align: center;
         color: var(--hud-green); background: var(--panel);
         border: 1px solid var(--edge); border-radius: 3px; cursor: pointer;
         -webkit-tap-highlight-color: transparent; touch-action: none;
       }
-      #touchtoggle.on { color: #04120b; background: var(--hud-green); }
+      #touchglance { right: auto; left: calc(10px + env(safe-area-inset-left)); }
+      /* Only the cockpit has gauges to look at. */
+      body:not(.cockpit) #touchglance { display: none; }
+      #touchtoggle.on, #touchglance.on { color: #04120b; background: var(--hud-green); }
 
       /* The drawer folds away, because the point of the trainer is watching
          the aeroplane and this covers a third of a phone. */
@@ -415,7 +418,8 @@
          button underneath the debrief only said NOTHING TO DO from behind it. */
       body.debriefing #now, body.debriefing #holdbar, body.debriefing #touchdo { display: none; }
       body.touch.debriefing #checklist, body.touch.debriefing #strip,
-      body.touch.debriefing #touch #touchdrawer, body.touch.debriefing #touchtoggle { display: none; }
+      body.touch.debriefing #touch #touchdrawer, body.touch.debriefing #touchtoggle,
+      body.touch.debriefing #touchglance { display: none; }
 
       /*
        * Wherever there are on-screen controls, the big card gets out of the
@@ -480,9 +484,6 @@
       body.touch #now .cue { font-size: 10px; line-height: 1.5; }
       body.touch #now .radio { font-size: 10px; margin-top: 5px; padding: 4px 8px; }
 
-      /* Its corner is the CONTROLS button. The credit is in the drawer and the
-         debrief instead — it has to be somewhere, the licence says so. */
-      body.touch #credits.show { display: none; }
       /*
        * The hold bar is redundant here and was peeking out from behind the
        * card. With on-screen controls the same fact is stated twice already —
@@ -664,6 +665,13 @@
         max-width: max(258px, calc(50vw - 344px));
       }
       #credits.show { display: block; }
+      /* Read once, it becomes the small print. It never goes away: the licence
+         asks for the name wherever the aeroplane is shown. */
+      #credits.small {
+        bottom: 6px; padding: 2px 6px; max-width: 300px;
+        font-size: 8.5px; line-height: 1.35; letter-spacing: 0.02em; color: #a9cfbe;
+        border: none; background: rgba(6, 12, 14, 0.55); backdrop-filter: none;
+      }
       /* In the groove on a laptop the full card stands in front of the ship and
          the ball, and the ball is the whole of what there is to look at. */
       @media (max-height: 820px) {
@@ -672,6 +680,151 @@
       /* And when the card moves to the top, the bottom corner is free again. */
       @media (max-width: 900px), (max-height: 560px) {
         #credits { max-width: min(400px, 50vw); top: auto; bottom: 12px; }
+        #credits.small { max-width: 34vw; bottom: 6px; }
+      }
+      /* With buttons along the bottom there is no corner for it, and there is a
+         line under them. */
+      body.touch #credits {
+        left: 0; right: 0; bottom: env(safe-area-inset-bottom); max-width: none;
+        height: 11px; padding: 0; border: none; background: none; backdrop-filter: none;
+        font-size: 7.5px; line-height: 11px; letter-spacing: 0; text-align: center; white-space: nowrap;
+        color: #cfe9dd; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 3px #000;
+      }
+
+      /* ================= in the cockpit ================= */
+      /*
+       * The airspeed, the altitude and the angle of attack are on dials, so the
+       * dials have to be in sight, and so do the ship, the glass in front of it
+       * and the indexer beside that. All of those are in the middle. The card
+       * used to be as well: across the left instrument panel on a desktop, and
+       * across the windscreen on a phone.
+       *
+       * So in this view the checklist, the card and the key list are one column
+       * down the left, and the column is exactly as wide as the view allows. The
+       * indexer is 19 degrees left of the nose, which at this field of view is a
+       * third of the HEIGHT of the window from the middle of it, whatever the
+       * width; the 37 is that plus half the lamp and a margin.
+       *
+       * Not on an upright tablet, where 19 degrees is off the side of the screen.
+       * There the card stays above the glass.
+       */
+      #leftcol { display: contents; }
+      @media (min-aspect-ratio: 6/5) {
+        body.cockpit #leftcol {
+          position: absolute; display: flex; flex-direction: column; gap: 8px;
+          top: 46px; bottom: 12px; left: calc(12px + env(safe-area-inset-left));
+          width: clamp(140px, calc(50vw - 37vh - 12px - env(safe-area-inset-left)), 320px);
+          pointer-events: none;
+        }
+        body.cockpit #leftcol > .panel {
+          position: relative; left: auto; right: auto; top: auto; bottom: auto;
+          transform: none; width: auto; max-height: none; flex: none;
+        }
+        /* If something has to give it is the list of what is done and what is
+           coming. Guidance keeps the line you are on in sight. */
+        body.cockpit #leftcol > #checklist { flex: 0 1 auto; min-height: 44px; overflow: hidden; }
+        /* The key list has what is left, and scrolls in it. */
+        body.cockpit #leftcol > #keyhelp { flex: 0 1000 auto; min-height: 36px; margin-top: auto; }
+
+        @media (max-height: 859px) {
+          /* No room for all three, so for as long as it is asked for it is on top. */
+          body.cockpit #leftcol > #keyhelp.asked {
+            position: absolute; bottom: 0; left: 0; right: 0; max-height: 100%; z-index: 45;
+          }
+        }
+
+        /* Too narrow for the key beside the words, so it goes above them. */
+        body.cockpit #now .head { display: block; }
+        body.cockpit #now .cap { padding: 7px 12px; min-width: 0; }
+        body.cockpit #now .headtext { padding: 9px 12px; }
+        body.cockpit #now .title { font-size: 16px; letter-spacing: 0.08em; }
+        body.cockpit #now .body { padding: 9px 12px 10px; }
+        body.cockpit #now .cue { font-size: 12px; line-height: 1.5; }
+        body.cockpit #now .next { padding: 6px 12px; flex-wrap: wrap; gap: 3px 9px; }
+
+        /* Head down, the glass is at the top of the picture, behind this. Which
+           leg it is can wait until the eyes come back up; the ship cannot. */
+        #phases { transition: opacity 0.2s; }
+        body.cockpit.glancing #phases { opacity: 0; }
+
+        /* Over the frame, not over the heading scale. */
+        body.cockpit #toast { top: 84px; bottom: auto; }
+
+        body.touch.cockpit #leftcol {
+          top: calc(54px + env(safe-area-inset-top));
+          bottom: calc(20px + var(--bar) + env(safe-area-inset-bottom));
+        }
+      }
+
+      /* Level with THE JET, which steps with the size of the window too. */
+      @media (min-aspect-ratio: 6/5) and (max-width: 900px) {
+        body.cockpit #leftcol { top: calc(54px + env(safe-area-inset-top)); }
+      }
+      @media (min-aspect-ratio: 6/5) and (max-height: 560px) {
+        body.cockpit #leftcol { gap: 4px; top: calc(54px + env(safe-area-inset-top)); }
+        body.cockpit #keyhelp h2 button { font-size: 8.5px; letter-spacing: 0.04em; white-space: nowrap; }
+        /* On the frame, now that the card is not up there to hide it. Above the
+           big button is where the gauges are. */
+        body.cockpit #toast { top: calc(37px + env(safe-area-inset-top)); padding: 1px 10px; }
+        body.cockpit #now .cap { font-size: 11px; padding: 4px 10px; }
+        body.cockpit #now .headtext { padding: 5px 10px; }
+        body.cockpit #now .title { font-size: 12.5px; }
+        body.cockpit #now .body { padding: 4px 10px; }
+        body.cockpit #now .cue { font-size: 10px; line-height: 1.35; }
+        body.cockpit #now .radio { font-size: 10px; line-height: 1.35; margin-top: 3px; padding: 2px 8px; }
+
+        /* The step and its key are on the big button, word for word. What is
+           left for the card is what the button has no room for: when, and why. */
+        body.touch.cockpit #now .cap, body.touch.cockpit #now .label,
+        body.touch.cockpit #now .title { display: none; }
+        body.touch.cockpit #now .head { border-bottom: none; }
+        body.touch.cockpit #now .headtext { padding: 0; }
+        body.touch.cockpit #now .nodcs { margin: 6px 10px 0; }
+        body.touch.cockpit #now .cue, body.touch.cockpit #now .radio { font-size: 9.5px; }
+      }
+      /* The indexer comes up behind the list as well, and what the list says is on
+         the card under it. */
+      @media (min-aspect-ratio: 6/5) and (max-height: 560px) {
+        #checklist { transition: opacity 0.2s; }
+        body.cockpit.glancing #checklist { opacity: 0; }
+      }
+      @media (min-aspect-ratio: 6/5) and (max-height: 440px) {
+        body.cockpit #leftcol, body.touch.cockpit #leftcol { top: calc(44px + env(safe-area-inset-top)); }
+        /* A line less, for a keyboard in a window as short as a phone: the ball
+           repeater's own name is what the foot of the card came down over. */
+        body.cockpit:not(.touch)[data-leg="APPROACH_TURN"] #now .label,
+        body.cockpit:not(.touch)[data-leg="GROOVE"] #now .label { display: none; }
+      }
+      /* The ball repeater is at the foot of the same column on a small screen,
+         and on the smallest there is room above it for the card alone. The list
+         has one line in it by then, and the big button says the same thing. */
+      @media (min-aspect-ratio: 6/5) and (max-height: 385px), (min-aspect-ratio: 6/5) and (max-width: 760px) and (max-height: 560px) {
+        body.touch.cockpit[data-leg="APPROACH_TURN"] #checklist,
+        body.touch.cockpit[data-leg="GROOVE"] #checklist { display: none; }
+      }
+      @media (min-aspect-ratio: 6/5) and (max-height: 560px) {
+        body.cockpit:not(.touch)[data-leg="APPROACH_TURN"] #checklist,
+        body.cockpit:not(.touch)[data-leg="GROOVE"] #checklist { display: none; }
+        body.cockpit:not(.touch) #now .cue, body.cockpit:not(.touch) #now .radio { letter-spacing: 0; }
+      }
+      /* Where the list does stay, it is what gives when a step has been undone and
+         it is longer than it should be by now: the column ends where the box
+         HUD.js draws begins, 222 px up. */
+      @media (min-aspect-ratio: 6/5) and (max-height: 560px), (min-aspect-ratio: 6/5) and (max-width: 900px) {
+        body.touch.cockpit[data-leg="APPROACH_TURN"] #leftcol,
+        body.touch.cockpit[data-leg="GROOVE"] #leftcol { bottom: 224px; gap: 4px; }
+        body.touch.cockpit[data-leg="APPROACH_TURN"] #leftcol > #checklist,
+        body.touch.cockpit[data-leg="GROOVE"] #leftcol > #checklist { min-height: 40px; }
+      }
+      @media (min-aspect-ratio: 6/5) and (max-width: 620px) {
+        body.touch.cockpit #checklist li .k { display: none; }
+        /* Above the lamp, so in this leg it can run on to the edge of the glass. */
+        body.touch.cockpit[data-leg="APPROACH_TURN"] #now,
+        body.touch.cockpit[data-leg="GROOVE"] #now { width: calc(50vw - 21vh - 18px); }
+        body.touch.cockpit #now .cue, body.touch.cockpit #now .radio { font-size: 8.5px; line-height: 1.25; letter-spacing: 0; }
+        body.touch.cockpit[data-leg="APPROACH_TURN"] #now .cue { font-size: 8px; }
+        body.touch.cockpit #now .body { padding: 3px 7px; }
+        body.touch.cockpit #now .radio { margin-top: 2px; padding: 0 6px; }
       }
       #debrief .credit { margin-top: 8px; font-size: 9px; color: #7fa596; }
 
@@ -698,33 +851,77 @@
       <div id="phases" class="panel"></div>
       <div class="panel" id="holdbar">HOLDING &mdash; WAITING FOR YOU</div>
 
-      <div class="panel" id="checklist">
-        <h2 id="cl-leg">PATTERN</h2>
-        <div class="brief" id="cl-brief"></div>
-        <ul id="cl-items"></ul>
+      <!-- One column down the left in the cockpit; everywhere else the box is
+           not there and the three of them go where the stylesheet pins them. -->
+      <div id="leftcol">
+        <div class="panel" id="checklist">
+          <h2 id="cl-leg">PATTERN</h2>
+          <div class="brief" id="cl-brief"></div>
+          <ul id="cl-items"></ul>
+        </div>
+
+        <div class="panel" id="now">
+          <div class="head">
+            <div class="cap" id="now-cap">&mdash;</div>
+            <div class="headtext">
+              <div class="label" id="now-label">DO THIS NOW</div>
+              <div class="title" id="now-title">&mdash;</div>
+              <div class="keyhint" id="now-keyhint"></div>
+              <div class="nodcs" id="now-nodcs" hidden>NOT BOUND IN DCS — MAP IT YOURSELF</div>
+            </div>
+          </div>
+          <div class="body">
+            <div class="cue" id="now-cue"></div>
+            <div class="radio" id="now-radio" hidden></div>
+            <div class="why" id="now-why"></div>
+          </div>
+          <div class="next" id="now-next"></div>
+        </div>
+
+        <div class="panel" id="keyhelp">
+          <h2><button type="button" id="keyhelptoggle" aria-expanded="true">DCS KEY BINDINGS &nbsp;[F1 or /]</button></h2>
+          <dl>
+            <dt>G</dt><dd>gear toggle</dd>
+            <dt>LShift + G</dt><dd>gear down</dd>
+            <dt>LCtrl + G</dt><dd>gear up</dd>
+            <dt>F</dt><dd>flaps toggle</dd>
+            <dt>LShift + F</dt><dd>flaps down</dd>
+            <dt>LCtrl + F</dt><dd>flaps up</dd>
+            <dt>B</dt><dd>airbrake toggle</dd>
+            <dt>LShift + B</dt><dd>boards out</dd>
+            <dt>LCtrl + B</dt><dd>boards in</dd>
+            <dt>LCtrl + H</dt><dd>arresting hook</dd>
+            <dt>Page Up/Down</dt><dd>throttle (hold)</dd>
+            <dt>W</dt><dd>wheel brakes (hold)</dd>
+            <dt>\</dt><dd>comms menu (ball call)</dd>
+            <dt>D *</dt><dd>DLC select</dd>
+            <dt>A *</dt><dd>auto throttle</dd>
+            <dt>S *</dt><dd>SAS</dd>
+            <dt class="sep">Trainer only</dt><dd class="sep"></dd>
+            <dt>1 &hellip; 6</dt><dd>camera views</dd>
+            <dt>Mouse drag</dt><dd>move the view &mdash; any of the six</dd>
+            <dt>Mouse wheel</dt><dd>range, or zoom in the fixed views</dd>
+            <dt>Num 8 / 2</dt><dd>raise / lower seat (or = / -)</dd>
+            <dt>V</dt><dd>look at the gauges, and back</dd>
+            <dt>Num 5</dt><dd>recentre this view (or 0)</dd>
+            <dt>R / C</dt><dd>restart / groove</dd>
+            <dt>P</dt><dd>pause</dd>
+            <dt>F1 or /</dt><dd>this list</dd>
+          </dl>
+          <div class="note">
+            The first group are DCS World's own defaults, so the muscle memory
+            transfers.<br />
+            <b>*</b> DLC, auto throttle and SAS ship <b>unbound</b> in DCS. Map
+            those three yourself.<br />
+            Note that the hook is <b>LCtrl + H</b> &mdash; plain H does nothing,
+            in DCS or here.
+          </div>
+        </div>
       </div>
 
       <div class="panel" id="strip">
         <h2>THE JET</h2>
         <dl id="strip-items"></dl>
-      </div>
-
-      <div class="panel" id="now">
-        <div class="head">
-          <div class="cap" id="now-cap">&mdash;</div>
-          <div class="headtext">
-            <div class="label" id="now-label">DO THIS NOW</div>
-            <div class="title" id="now-title">&mdash;</div>
-            <div class="keyhint" id="now-keyhint"></div>
-            <div class="nodcs" id="now-nodcs" hidden>NOT BOUND IN DCS — MAP IT YOURSELF</div>
-          </div>
-        </div>
-        <div class="body">
-          <div class="cue" id="now-cue"></div>
-          <div class="radio" id="now-radio" hidden></div>
-          <div class="why" id="now-why"></div>
-        </div>
-        <div class="next" id="now-next"></div>
       </div>
 
       <div class="panel" id="debrief">
@@ -737,45 +934,6 @@
           <button type="button" class="act" data-bind="startGroove">START IN THE GROOVE <span class="k">C</span></button>
         </div>
         <div class="credit"></div>
-      </div>
-
-      <div class="panel" id="keyhelp">
-        <h2><button type="button" id="keyhelptoggle" aria-expanded="true">DCS KEY BINDINGS &nbsp;[F1 or /]</button></h2>
-        <dl>
-          <dt>G</dt><dd>gear toggle</dd>
-          <dt>LShift + G</dt><dd>gear down</dd>
-          <dt>LCtrl + G</dt><dd>gear up</dd>
-          <dt>F</dt><dd>flaps toggle</dd>
-          <dt>LShift + F</dt><dd>flaps down</dd>
-          <dt>LCtrl + F</dt><dd>flaps up</dd>
-          <dt>B</dt><dd>airbrake toggle</dd>
-          <dt>LShift + B</dt><dd>boards out</dd>
-          <dt>LCtrl + B</dt><dd>boards in</dd>
-          <dt>LCtrl + H</dt><dd>arresting hook</dd>
-          <dt>Page Up/Down</dt><dd>throttle (hold)</dd>
-          <dt>W</dt><dd>wheel brakes (hold)</dd>
-          <dt>\</dt><dd>comms menu (ball call)</dd>
-          <dt>D *</dt><dd>DLC select</dd>
-          <dt>A *</dt><dd>auto throttle</dd>
-          <dt>S *</dt><dd>SAS</dd>
-          <dt class="sep">Trainer only</dt><dd class="sep"></dd>
-          <dt>1 &hellip; 6</dt><dd>camera views</dd>
-          <dt>Mouse drag</dt><dd>move the view &mdash; any of the six</dd>
-          <dt>Mouse wheel</dt><dd>range, or zoom in the fixed views</dd>
-          <dt>Num 8 / 2</dt><dd>raise / lower seat (or = / -)</dd>
-          <dt>Num 5</dt><dd>recentre this view (or 0)</dd>
-          <dt>R / C</dt><dd>restart / groove</dd>
-          <dt>P</dt><dd>pause</dd>
-          <dt>F1 or /</dt><dd>this list</dd>
-        </dl>
-        <div class="note">
-          The first group are DCS World's own defaults, so the muscle memory
-          transfers.<br />
-          <b>*</b> DLC, auto throttle and SAS ship <b>unbound</b> in DCS. Map
-          those three yourself.<br />
-          Note that the hook is <b>LCtrl + H</b> &mdash; plain H does nothing,
-          in DCS or here.
-        </div>
       </div>
 
       <div class="panel" id="toast"></div>

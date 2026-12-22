@@ -162,10 +162,14 @@ function onPress(id) {
     case 'view5':
     case 'view6':
       scene.rig.setView(VIEW_BINDS[id])
+      guidance.setView(scene.rig.isCockpit)
       return guidance.toast(VIEW_NAMES[VIEW_BINDS[id]], 0.9)
     case 'recentre':
       scene.rig.recentreLook()
       return guidance.toast('VIEW RECENTRED', 0.9)
+    case 'glance':
+      if (!scene.rig.isCockpit) return guidance.toast('GAUGES — COCKPIT VIEW ONLY', 1.4, true)
+      return void scene.rig.toggleGlance()
     // Three centimetres a press. The whole usable range is about twenty, and
     // the difference between seeing over the nose and seeing the top of the
     // instrument panel is under ten — so a coarse step would step straight
@@ -229,6 +233,7 @@ function litKeys(sys) {
     autoThrottle: sys.apcEngaged,
     comms: sys.ballCalled,
     pause: paused,
+    glance: scene.rig.glancing,
   }
   for (const [id, view] of Object.entries(VIEW_BINDS)) lit[id] = scene.rig.view === view
   return lit
@@ -268,7 +273,7 @@ function frame(now) {
     }
     if (accumulator > SIM.DT * SIM.MAX_SUBSTEPS) accumulator = 0
 
-    controls.update(dt)
+    controls.update(dt, rails.state.weightOnWheels)
     controls.writeInto(rails.state)
     trainer.update(dt, rails, controls)
   }
@@ -322,6 +327,7 @@ function frame(now) {
   guidance.update(g, rails.state)
   // The trainer always knows what it wants next, which is what makes a single
   // large button a workable control surface on a phone.
+  guidance.setGlance(scene.rig.glancing)
   touch?.update(g.current, g.overdue, litKeys(systems), systems.throttleLever)
 
   if (g.complete && !debriefShown) {
@@ -401,6 +407,7 @@ async function boot() {
     window.addEventListener('resize', checkOrientation)
     checkOrientation()
 
+    guidance.setView(scene.rig.isCockpit)
     guidance.progress(0.85, 'setting up the pattern')
     restart('INITIAL')
 

@@ -3,20 +3,21 @@ import * as THREE from 'three'
 import { clamp } from '../util/units.js'
 import { Hsd, Vdi } from './displays.js'
 import {
-  buildCanopyGlass, buildCombinerGlass, buildMirrors, canopyGlassMaterial, combinerMaterial, mirrorTexture,
+  buildCanopyGlass, buildMirrors, canopyGlassMaterial, mirrorTexture,
 } from './glass.js'
+import {
+  QUADRANT, SLIDE, THROTTLE_MODE, buildFlapLever, buildLeftConsole, buildRightConsole, buildSpeedbrakeSlide, buildSweepLever,
+  buildThrottle, buildThrottleMode, onAxle, swing,
+} from './consoles.js'
 import { newMemory, readLive } from './instruments.js'
 import { PanelAtlas } from './PanelAtlas.js'
-import {
-  HSD, VDI, buildAcmPanel, buildInstrumentPanel, buildKneeboard, buildLeftConsole, buildRightConsole, onPanel, onQuadrant,
-  panelMatrix,
-} from './panels.js'
+import { GEAR_PIVOT, HOOK_PIVOT, HSD, SWING_DEG, VDI, buildAcmPanel, buildFrontPanels } from './frontPanels.js'
+import { buildKneeboard } from './kneeboard.js'
 import { PitGeometry, makeOcclusion } from './PitGeometry.js'
-import { EYE_LOCAL_M as EYE, SOFT_OCCLUDERS, STRUCTURE_PANELS, VIEW_EYE_M } from './pitLayout.js'
+import { SOFT_OCCLUDERS, STRUCTURE_PANELS, VIEW_EYE_M } from './pitLayout.js'
 import { LIVE_SLOTS, makeDetailTextures, pitMaterial } from './pitMaterial.js'
 import {
-  acmMatrix, buildFlapLever, buildGearHandle, buildHookHandle, buildLegs, buildShell, buildStick, buildSweepLever,
-  buildThrottle,
+  acmMatrix, buildGearHandle, buildHookHandle, buildLegs, buildShell, buildStick,
 } from './shell.js'
 import { S } from './Panel.js'
 
@@ -114,7 +115,7 @@ export class Cockpit {
     const B = new PitGeometry(this._occlusion, this.atlas.white)
     const L = new PitGeometry(this._occlusion, this.atlas.white)
     const kit = { B, L, A: this.atlas }
-    buildInstrumentPanel(kit)
+    buildFrontPanels(kit)
     buildLeftConsole(kit)
     buildRightConsole(kit)
     buildAcmPanel(kit, acmMatrix())
@@ -156,57 +157,47 @@ export class Cockpit {
       return m
     }
     const c = (this.controls = {})
-    const tilt = new THREE.Quaternion().setFromRotationMatrix(panelMatrix())
 
-    c.throttleL = add(this._control('throttle left', onQuadrant(-4, 30), (G) => buildThrottle(G, -1), 'throttle-down', 'THROTTLE'))
-    c.throttleR = add(this._control('throttle right', onQuadrant(46, 30), (G) => buildThrottle(G, 1), 'throttle-up', 'THROTTLE'))
-    c.gear = add(this._control('gear handle', onPanel(-262, -362), buildGearHandle, 'gear', 'LANDING GEAR'))
-    c.gear.quaternion.copy(tilt)
-    c.flaps = add(this._control('flap lever', onQuadrant(-74, 96), buildFlapLever, 'flaps', 'FLAPS'))
-    c.sweep = add(this._control('sweep handle', onQuadrant(82, 66), buildSweepLever, 'sweep-mode', 'WING SWEEP AUTO/MAN'))
-    c.hook = add(this._control('hook handle', onPanel(262, -366), buildHookHandle, 'hook', 'TAILHOOK'))
-    c.hook.quaternion.copy(tilt)
+    // Four levers on one axle, inside the quadrant.
+    const lane = QUADRANT.lane
+    const A = this.atlas
+    c.throttleL = add(this._control('throttle left', onAxle(lane.left), (G) => buildThrottle(G, -1, A), 'throttle-down', 'THROTTLE'))
+    c.throttleR = add(this._control('throttle right', onAxle(lane.right), (G) => buildThrottle(G, 1, A), 'throttle-up', 'THROTTLE'))
+    c.gear = add(this._control('gear handle', GEAR_PIVOT.at, buildGearHandle, 'gear', 'LANDING GEAR'))
+    c.flaps = add(this._control('flap lever', onAxle(lane.flap), (G) => buildFlapLever(G, A), 'flaps', 'FLAPS'))
+    c.sweep = add(this._control('sweep handle', onAxle(lane.sweep), buildSweepLever, 'sweep-mode', 'WING SWEEP AUTO/MAN'))
+    c.hook = add(this._control('hook handle', HOOK_PIVOT.at, buildHookHandle, 'hook', 'TAILHOOK'))
 
-    // The speedbrake switch is under the right thumb, on the throttle itself.
-    c.brake = this._control('speedbrake switch', new THREE.Vector3(-0.387, 0.75, -7.25), (G) =>
-      G.with(S.chrome, () => {
-        G.box(0.012, 0.009, 0.014, 0.002)
-        for (let i = -2; i <= 2; i++) G.move(-0.0062, 0, i * 0.0024, () => G.box(0.001, 0.008, 0.001, 0.0002))
-      }), 'speedbrake-toggle', 'SPEEDBRAKE')
-    c.brake.position.set(-0.0235, 0.142, -0.022)
+    // The speed brake slide is under the thumb, on the right throttle itself.
+    c.brake = this._control('speedbrake switch', onAxle(lane.right).add(new THREE.Vector3(...SLIDE)), buildSpeedbrakeSlide, 'speedbrake-toggle', 'SPEEDBRAKE')
+    c.brake.position.set(...SLIDE)
     add(c.brake, c.throttleR)
 
-    c.apc = add(this._control('auto throttle switch', onQuadrant(-18, -124, 0.003), (G) => {
-      G.with(S.metal, () => G.rod([0, -0.002, 0], [0, 0.004, 0], 0.0032, 0.003, 10))
-      G.with(S.chrome, () => {
-        G.rod([0, 0.002, 0], [0, 0.016, 0], 0.0015, 0.0023, 8)
-        G.rod([0, 0.016, 0], [0, 0.0185, 0], 0.0023, 0.0012, 8)
-      })
-    }, 'apc', 'APPROACH POWER COMP'))
+    c.apc = add(this._control('auto throttle switch', THROTTLE_MODE.at(), buildThrottleMode, 'apc', 'APPROACH POWER COMP'))
 
     this.stickPivot = new THREE.Group()
-    this.stickPivot.position.set(0, 0.2, -6.99)
+    this.stickPivot.position.set(0, 0.22, -7.33)
     this.group.add(this.stickPivot)
-    c.stick = this._control('stick', new THREE.Vector3(0, 0.2, -6.99), buildStick)
+    c.stick = this._control('stick', new THREE.Vector3(0, 0.22, -7.33), buildStick)
     c.stick.position.set(0, 0, 0)
     this.stickPivot.add(c.stick)
     // Direct lift is a thumbwheel on the side of the stick.
-    c.dlc = this._control('dlc wheel', new THREE.Vector3(0, 0.6, -7), (G) =>
-      G.with(S.metal, () => {
-        G.rod([-0.0025, 0, 0], [0.0025, 0, 0], 0.0088, 0.0088, 16)
-        for (let i = 0; i < 12; i++) G.turn('x', i * 30, () => G.move(0, 0.0088, 0, () => G.box(0.0046, 0.0013, 0.0014, 0.0003)))
+    c.dlc = this._control('dlc wheel', new THREE.Vector3(0, 0.62, -7.33), (G) =>
+      G.with({ ...S.needle, rough: 0.5 }, () => {
+        G.rod([-0.0045, 0, 0], [0.0045, 0, 0], 0.0088, 0.0088, 16)
+        for (let i = 0; i < 12; i++) G.turn('x', i * 30, () => G.move(0, 0.0088, 0, () => G.box(0.0086, 0.0013, 0.0014, 0.0003)))
       }), 'dlc-toggle', 'DIRECT LIFT CONTROL')
-    c.dlc.position.set(-0.0205, 0.414, 0.0005)
+    c.dlc.position.set(-0.0115, 0.3915, 0.0195)
     this.stickPivot.add(c.dlc)
 
-    /** Where the levers run from and to. */
-    this._runs = {
-      idle: onQuadrant(0, -52), mil: onQuadrant(0, 108), ab: onQuadrant(0, 126),
-      flapUp: onQuadrant(-74, 96), flapDown: onQuadrant(-74, -16),
-      sweepFwd: onQuadrant(82, 66), sweepAft: onQuadrant(82, 4),
-      gearUp: onPanel(-262, -362), gearDown: onPanel(-262, -418),
-      hookUp: onPanel(262, -366), hookDown: onPanel(262, -414),
+    // These two swing in their slots, about pivots behind the panel.
+    const swung = (q, deg) => q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (deg * Math.PI) / 180))
+    this._swings = {
+      gearUp: swung(GEAR_PIVOT.q, -SWING_DEG), gearDown: swung(GEAR_PIVOT.q, SWING_DEG),
+      hookUp: swung(HOOK_PIVOT.q, -SWING_DEG), hookDown: swung(HOOK_PIVOT.q, SWING_DEG),
     }
+    c.gear.quaternion.copy(this._swings.gearUp)
+    c.hook.quaternion.copy(this._swings.hookUp)
   }
 
   _buildScreens() {
@@ -226,8 +217,8 @@ export class Cockpit {
       }
       const m = this._mesh(g, tube.material, { cast: false, name: 'tube' })
       m.scale.setScalar(0.001)
-      m.position.copy(onPanel(o.x, o.y))
-      m.quaternion.setFromRotationMatrix(panelMatrix())
+      m.quaternion.setFromRotationMatrix(o.face)
+      m.position.set(o.x / 1000, o.y / 1000, 0).applyMatrix4(o.face)
       this.group.add(m)
       this._owned.push(tube)
     }
@@ -238,9 +229,7 @@ export class Cockpit {
     this._owned.push(canopy.userData.scratch)
     this.canopyGlass = this._mesh(buildCanopyGlass(), canopy, { cast: false, receive: false, name: 'canopy glass' })
     this.canopyGlass.renderOrder = 40
-    this.combiner = this._mesh(buildCombinerGlass(), combinerMaterial(this.shared), { cast: false, receive: false, name: 'combiner' })
-    this.combiner.renderOrder = 41
-    this.group.add(this.canopyGlass, this.combiner)
+    this.group.add(this.canopyGlass)
 
     const map = mirrorTexture()
     this._owned.push(map)
@@ -314,7 +303,7 @@ export class Cockpit {
   hollowOut(src) {
     return this._filtered(
       src,
-      (p) => (Math.abs(p.x) < 0.49 && p.y > 0.09 && p.y < 0.83 && p.z > -8.02 && p.z < -6.08 ? 1 : 0),
+      (p) => (Math.abs(p.x) < 0.49 && p.y > 0.04 && p.y < 0.83 && p.z > -8.02 && p.z < -6.08 ? 1 : 0),
       (a, b, c) => !(a + b + c),
     )
   }
@@ -350,12 +339,14 @@ export class Cockpit {
     // How much of it comes in and gets thrown round: most when it is overhead,
     // none when the aeroplane is between you and it.
     const c = this.shared.uSunCol.value
-    const into = 0.018 + 0.13 * clamp(sun.y, 0, 1)
+    const into = 0.024 + 0.165 * clamp(sun.y, 0, 1)
     this.shared.uBounce.value.setRGB(c.r * into, c.g * into * 0.97, c.b * into * 0.93)
 
     // ---- instruments --------------------------------------------------------
     readLive(this._live, ctx, mem)
     this._tick += dt
+    // How far you have come, for the ground going by on the VDI.
+    this._ranM = ((this._ranM ?? 0) + (state.groundspeedKts ?? 0) * 0.514 * dt) % 3600
     if (this._tick >= 0.05) {
       this._tick = 0
       this._turn ^= 1
@@ -363,9 +354,8 @@ export class Cockpit {
       s.pitchDeg = state.pitchDeg
       s.rollDeg = state.rollDeg
       s.headingDeg = state.headingDeg
-      s.aoaUnits = state.aoaUnits
       s.gearDown = state.gearNorm > 0.5
-      s.groundspeedKts = state.groundspeedKts
+      s.ranM = this._ranM
       s.bearingToShipDeg = ctx.bearingToShipDeg
       this._toShip(s, state, ctx.carrier)
       ;(this._turn ? this.vdi : this.hsd).draw(s)
@@ -374,48 +364,39 @@ export class Cockpit {
     this._moveControls(state, systems, inputs, dt)
   }
 
-  /** Range, course, and how far off the approach path, for the two displays. */
+  /** What the TACAN gives the displays: range, and the course that is set. */
   _toShip(s, state, carrier) {
     const p = carrier?.position
     if (!p) return
-    s.rangeNm = Math.hypot(p.x - state.position.x, p.z - state.position.z) / 1852
+    s.rangeNm = Math.hypot(p.x - state.position.x, p.y - state.position.y, p.z - state.position.z) / 1852
     s.courseDeg = carrier.deckHeadingDeg
-    s.lineupErr = s.glideErr = undefined
-    if (!s.gearDown || !carrier.approachGeometry) return
-    // The same sums the LSO's scoring uses, from the same point, so the
-    // display and the ball can never tell the pilot two different stories.
-    this._eye ??= new THREE.Vector3()
-    this._eye.set(EYE.x, EYE.y, EYE.z).applyQuaternion(state.quaternion).add(state.position)
-    const a = carrier.approachGeometry(this._eye, state.velocity)
-    if (a.toTouchdownFt > 200 && a.toTouchdownFt < 20000 && Math.abs(a.lineupDeg) < 20) {
-      s.lineupErr = a.lineupDeg
-      s.glideErr = a.glideErrorDeg
-    }
   }
 
   _moveControls(state, systems, inputs, dt) {
     const c = this.controls
-    const R = this._runs
     const k = Math.min(1, dt * 14)
-    const ease = (o, p) => o.position.lerp(p, dt ? k : 1)
 
     // Forward is more power.
     const t = clamp(systems.throttleLever ?? state.throttleNorm ?? 0, 0, 1)
-    const p = (this._p ??= new THREE.Vector3())
-    for (const [lever, x, skew] of [[c.throttleL, -0.004, 0], [c.throttleR, 0.046, 0.006]]) {
-      if (systems.afterburner) p.copy(R.ab)
-      else p.lerpVectors(R.idle, R.mil, clamp(t + skew * (1 - t), 0, 1))
-      p.x += x
-      p.y -= x * 0.087
-      ease(lever, p)
-      lever.rotation.x = lerp(0.2, -0.24, t)
+    const Q = QUADRANT
+    const at = (this._levers ??= {})
+    const turn = (name, deg) => {
+      at[name] ??= deg
+      at[name] += (deg - at[name]) * (dt ? k : 1)
+      swing(c[name], at[name])
     }
-    c.brake.position.z = -0.022 + (systems.speedbrake ? 0.005 : -0.005)
-    ease(c.gear, systems.gearDown ? R.gearDown : R.gearUp)
-    ease(c.hook, systems.hookDown ? R.hookDown : R.hookUp)
-    ease(c.flaps, systems.flapCmd > 0.5 || systems.flapsDown ? R.flapDown : R.flapUp)
-    c.sweep.position.lerpVectors(R.sweepFwd, R.sweepAft, clamp(state.sweepNorm ?? 0, 0, 1))
-    c.apc.rotation.x += ((systems.apcEngaged ? -0.32 : 0.32) - c.apc.rotation.x) * (dt ? k : 1)
+    const lever = (v) => (systems.afterburner ? Q.max : lerp(Q.idle, Q.mil, clamp(v, 0, 1)))
+    turn('throttleL', lever(t))
+    turn('throttleR', lever(t + 0.006 * (1 - t)))
+    // Aft puts the boards out, forward brings them in.
+    c.brake.position.z = SLIDE[2] + (systems.speedbrake ? 0.0035 : -0.0035)
+    const H = this._swings
+    c.gear.quaternion.slerp(systems.gearDown ? H.gearDown : H.gearUp, dt ? k : 1)
+    c.hook.quaternion.slerp(systems.hookDown ? H.hookDown : H.hookUp, dt ? k : 1)
+    turn('flaps', systems.flapCmd > 0.5 || systems.flapsDown ? Q.flapDown : Q.flapUp)
+    // The emergency handle is geared to the wings, stowed or not.
+    turn('sweep', lerp(Q.sweepFwd, Q.sweepAft, clamp(state.sweepNorm ?? 0, 0, 1)))
+    c.apc.rotation.x += ((systems.apcEngaged ? THROTTLE_MODE.auto : THROTTLE_MODE.boost) - c.apc.rotation.x) * (dt ? k : 1)
     c.dlc.rotation.x = clamp(state.dlcNorm ?? 0, -1, 1) * 0.9 + (systems.dlcArmed ? 0.3 : 0)
 
     // Stick back is nose up, so it leans toward you.

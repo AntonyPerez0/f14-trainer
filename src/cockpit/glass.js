@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 
 import { HAZE_GLSL } from '../scene/Atmosphere.js'
-import { archPoint, bowPoint, glassOutline, mirrorMatrix, MIRRORS, postPoint, sillX } from './shell.js'
-import { onHudGlass, SILL } from './pitLayout.js'
+import { archPoint, bowPoint, mirrorMatrix, MIRRORS, postPoint, sillX } from './shell.js'
+import { onPane, SILL } from './pitLayout.js'
 
 /**
  * The glass, which is there to be looked through.
@@ -189,13 +189,10 @@ const lerp = (a, b, t) => a + (b - a) * t
 
 export function buildCanopyGlass() {
   const P = new Panes()
-  // Centre pane of the windscreen: flat, between the posts.
-  P.size = [1.6, 3]
-  P.sheet(6, 8, (u, v) => {
-    const l = postPoint(-1, v)
-    const r = postPoint(1, v)
-    return [lerp(l[0], r[0], u), lerp(l[1], r[1], u) + 0.012, l[2] - 0.012]
-  }, 1)
+  // Centre pane of the windscreen: flat, and a little bigger all round than the
+  // hole in the frame it is bedded in.
+  P.size = [1.6, 2]
+  P.sheet(6, 8, (u, v) => onPane(lerp(-0.225, 0.225, u), lerp(0.33, -0.27, v), 1.004), 1)
   // The quarter panes, from post back to bow.
   for (const s of [-1, 1]) {
     P.size = [2, 3]
@@ -212,7 +209,7 @@ export function buildCanopyGlass() {
   }
   // The clamshell.
   P.size = [6, 5]
-  P.sheet(26, 14, (u, v) => archPoint(lerp(-7.36, -4.28, v), u, 0.012), 0)
+  P.sheet(26, 14, (u, v) => archPoint(lerp(-7.5, -4.28, v), u, 0.012), 0)
   return P.build()
 }
 
@@ -238,62 +235,6 @@ export function canopyGlassMaterial(shared) {
   })
   m.userData.scratch = scratch
   return m
-}
-
-/**
- * The combiner itself: a coating that passes everything but a little green, and
- * throws back a ghost of the sky.
- */
-export function buildCombinerGlass() {
-  const loop = glassOutline(0)
-  const pos = [...onHudGlass(0, 0)]
-  const uv = [0.5, 0.5]
-  const idx = []
-  loop.forEach(([u, v], i) => {
-    pos.push(...onHudGlass(u, v))
-    uv.push(u * 2.6 + 0.5, v * 2.6 + 0.55)
-    idx.push(0, 1 + i, 1 + ((i + 1) % loop.length))
-  })
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3))
-  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2))
-  g.setIndex(idx)
-  return g
-}
-
-export function combinerMaterial(shared) {
-  return new THREE.ShaderMaterial({
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-    `,
-    fragmentShader: /* glsl */ `
-      varying vec2 vUv;
-      uniform vec3 uSunCol;
-      uniform vec3 uBounce;
-      void main() {
-        // A soft diagonal sheen, brightest toward the top where the plate is
-        // nearest the light, and the thickness of the glass showing at its rim.
-        vec2 q = vUv - 0.5;
-        float sheen = smoothstep(0.55, 0.0, abs(q.x * 0.8 + q.y - 0.22)) * 0.5 + 0.35;
-        vec3 col = uBounce * vec3(0.012, 0.03, 0.02) * sheen + uSunCol * vec3(0.0010, 0.0022, 0.0015) * sheen;
-        // The one pane that does take light away. A combiner is coated to throw
-        // the symbols back at you, and the world behind it is dimmer for it -
-        // which is what lets green lines be read against a white cloud.
-        gl_FragColor = vec4(col, 0.34);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-    uniforms: { uSunCol: shared.uSunCol, uBounce: shared.uBounce },
-    side: THREE.DoubleSide,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.CustomBlending,
-    blendEquation: THREE.AddEquation,
-    blendSrc: THREE.OneFactor,
-    blendDst: THREE.OneMinusSrcAlphaFactor,
-  })
 }
 
 /* ------------------------------------------------------------------ */

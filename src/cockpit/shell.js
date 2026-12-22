@@ -2,7 +2,9 @@ import * as THREE from 'three'
 
 import { KIND } from './PitGeometry.js'
 import { S } from './Panel.js'
-import { CREST, HUD_GLASS, INDEXER, LIP_Z, SILL, VIEW_EYE_M, lipY, onHudGlass } from './pitLayout.js'
+import { FRAME, OPENING, outline } from '../hud/combiner.js'
+import { CAUTIONS, CREST, HOUSING, INDEXER, LIP_Z, PEDESTAL, SILL, SLOPE, STALLS, THREATS, VIEW_EYE_M, lipY, onPane } from './pitLayout.js'
+import { canopyJettison } from './frontPanels.js'
 import { ID } from './instruments.js'
 import { LIVE } from './pitMaterial.js'
 
@@ -41,17 +43,20 @@ export function archPoint(z, a, grow = 0) {
   return [x, y, z]
 }
 
-/** The windscreen bow leans forward at its feet. */
+/** The windscreen bow, which the head of the centre pane's frame meets. */
 export function bowPoint(a, grow = 0, dz = 0) {
   const p = archPoint(-7.4, a, grow)
   const up = (p[1] - SILL.y) / 0.555
-  return [p[0], p[1], -7.5 + 0.115 * up + dz]
+  return [p[0], p[1], -7.5 - 0.03 * up + dz]
 }
 
-/** Where the two windscreen posts run, top to bottom. `s` is -1 or 1. */
+/**
+ * The outer edge of the centre pane's frame, where a quarter pane begins, top to
+ * bottom. `s` is -1 for the left leg and 1 for the right.
+ */
 export function postPoint(s, t) {
-  const bend = Math.sin(t * Math.PI) * 0.012
-  return [s * (lerp(0.176, 0.285, t) + bend), lerp(1.402, 0.9, t) + bend, lerp(-7.428, -8.12, t)]
+  const a = lerp(0.36, -0.2, t) * Math.PI
+  return onPane(...outline(FRAME, s > 0 ? a : Math.PI - a), 0.99)
 }
 
 /** Inside edge of the canopy sill, seen from above. */
@@ -68,12 +73,16 @@ export function buildShell(kit) {
   walls(B)
   glareshield(B)
   canopyFrame(B)
-  hudMount(kit)
-  indexer(kit)
+  frontOffice(B)
+  canopyJettison(kit)
+  acmHousing(kit)
+  windscreenFrame(B)
+  frameLights(kit)
   compass(kit)
   mirrorsAndHandles(B)
   seat(B)
   pedals(B)
+  backOffice(B)
 }
 
 /** The tub: skins, stiffeners, plumbing. */
@@ -90,7 +99,14 @@ function walls(B) {
     for (const x of [-0.36, -0.24, 0.24, 0.36]) B.move(x, 0.66, -6.09, () => B.box(0.022, 0.46, 0.03, 0.004))
   })
   // The nose side of the footwell.
-  B.with(S.black, () => B.move(0, 0.45, -8.04, () => B.box(1.0, 0.8, 0.03, 0.004)))
+  // Its corners are cut, or they stand up outside the canopy sill.
+  B.with(S.black, () => {
+    const w = sillX(-8.03)
+    B.poly([[-0.5, 0.05, -8.03], [0.5, 0.05, -8.03], [0.5, 0.64, -8.03], [w, 0.84, -8.03], [-w, 0.84, -8.03], [-0.5, 0.64, -8.03]], [0, 0, 1])
+  })
+  // The toe board: beyond it is nose, and nothing of the nose shows in here.
+  const toe = [[0.08, -7.795], [0.2, -7.88], [0.35, -7.945], [0.66, -7.955]]
+  B.with(S.grey, () => B.skin(6, 3, (u, v) => [lerp(-0.5, 0.5, u), ...toe[Math.round(v * 3)]]))
 
   for (const s of [-1, 1]) {
     // Side wall: a shallow S from the sill out to the console and down.
@@ -140,17 +156,10 @@ function walls(B) {
       B.move(s * 0.387, 0.35, -6.95, () => B.box(0.212, 0.5, 1.16, 0.006))
       B.move(s * 0.281, 0.585, -6.95, () => B.box(0.008, 0.05, 1.16, 0.003))
     })
-    // Side cheek joining console to instrument panel.
-    B.with(S.black, () => B.move(s * 0.46, 0.72, -7.64, () => B.box(0.09, 0.3, 0.12, 0.004)))
+    // Side cheek filling the corner between instrument panel and wall.
+    B.with(S.black, () => B.move(s * 0.43, 0.705, -7.74, () => B.box(0.05, 0.26, 0.1, 0.004)))
   }
-  // Yellow and black: the canopy jettison handle, up by the right-hand bow.
-  B.move(0.418, 0.79, -7.36, () => {
-    B.with(S.black, () => B.box(0.02, 0.05, 0.09, 0.003))
-    for (let i = 0; i < 6; i++)
-      B.with(i % 2 ? S.black : S.yellow, () => B.rod([-0.024, 0.0, -0.04 + i * 0.0135], [-0.024, 0.0, -0.0265 + i * 0.0135], 0.0065, 0.0065, 8, i === 0 || i === 5))
-  })
 }
-
 const round = (r, n = 8) =>
   Array.from({ length: n }, (_, i) => [Math.cos((i / n) * Math.PI * 2) * r, Math.sin((i / n) * Math.PI * 2) * r])
 
@@ -161,29 +170,97 @@ function rivet(B, r = 0.003) {
 
 /* ------------------------------------------------------------------ */
 
-function glareshield(B) {
-  const X = 0.412
-  // Cross-section from under the lip, round it, forward over the top.
-  const prof = (x) => {
-    const y = lipY(x)
-    const drop = lipY(0) - y
-    const crest = CREST.y - drop * 0.75
-    const z = LIP_Z
-    return [
-      [y - 0.026, z - 0.05, 1],
-      [y - 0.025, z - 0.012, 1],
-      [y - 0.021, z - 0.003, 1],
-      [y - 0.012, z + 0.002, 1],
-      [y - 0.004, z - 0.002, 1],
-      [y, z - 0.011, 1],
-      [lerp(y, crest, 0.12), z - 0.05, 0.995],
-      [lerp(y, crest, 0.35), z - 0.13, 0.97],
-      [lerp(y, crest, 0.7), z - 0.25, 0.9],
-      [crest, CREST.z, 0.8],
-      [crest - 0.03, CREST.z - 0.12, 0.7],
-      [crest - 0.075, CREST.z - 0.24, 0.62],
-    ]
+const SHIELD_X = 0.412
+
+/**
+ * The glareshield's cross-section at x, from under the lip, round it, forward
+ * over the top: height, station, and how far it has drawn in by then.
+ */
+function shieldProfile(x) {
+  const y = lipY(x)
+  const drop = lipY(0) - y
+  const crest = CREST.y - drop * 0.6
+  const z = LIP_Z
+  return [
+    [y - 0.026, z - 0.05, 1],
+    [y - 0.025, z - 0.012, 1],
+    [y - 0.021, z - 0.003, 1],
+    [y - 0.012, z + 0.002, 1],
+    [y - 0.004, z - 0.002, 1],
+    [y, z - 0.011, 1],
+    [lerp(y, crest, 0.12), z - 0.05, 0.995],
+    [lerp(y, crest, 0.35), z - 0.13, 0.97],
+    [lerp(y, crest, 0.7), z - 0.25, 0.9],
+    [crest, CREST.z, 0.8],
+    [crest - 0.03, CREST.z - 0.12, 0.7],
+    [crest - 0.075, CREST.z - 0.24, 0.62],
+  ]
+}
+
+/** The projector's lens, sunk in the top of the housing. */
+const LENS = { at: [0, 1.0395, -7.722], leanDeg: 12, r: 0.04, h: 0.0042 }
+
+/** The top of the weapons panel's housing: its corners, back edge first. */
+function housingTop() {
+  const H = HOUSING
+  const w = H.w / 2
+  const lean = (Math.tan((H.leanDeg * Math.PI) / 180) * (H.yHigh - H.yLow)) / 2
+  const y = 1.0305
+  return {
+    lean,
+    aft: [[-w + 0.004, H.yHigh, H.aft - lean], [w - 0.004, H.yHigh, H.aft - lean]],
+    fwd: [[-w + 0.012, y, H.fwd], [w - 0.012, y, H.fwd]],
   }
+}
+
+/** Every line across the coaming that could be the one you look over. */
+let ridges = null
+function coamingRidges() {
+  if (ridges) return ridges
+  const rows = shieldProfile(0).map((_, k) =>
+    Array.from({ length: 35 }, (_, i) => {
+      const x = lerp(-SHIELD_X, SHIELD_X, i / 34)
+      const [y, z, draw] = shieldProfile(x)[k]
+      return [x * draw, y, z]
+    }),
+  )
+  const top = housingTop()
+  // The far half of the lens ring, which is the half that shows.
+  const t = (LENS.leanDeg * Math.PI) / 180
+  const ring = Array.from({ length: 13 }, (_, i) => {
+    const a = Math.PI * (1 - i / 12)
+    const [u, v] = [Math.cos(a) * LENS.r, Math.sin(a) * LENS.r]
+    return [LENS.at[0] + u, LENS.at[1] + v * Math.sin(t) + LENS.h * Math.cos(t), LENS.at[2] - v * Math.cos(t) + LENS.h * Math.sin(t)]
+  })
+  ridges = [...rows, top.aft, top.fwd, ring]
+  return ridges
+}
+
+/**
+ * The top edge of the coaming as it is seen from `eye`, aircraft frame: tangents
+ * right and up, left to right across the windscreen. The HUD is thrown on the
+ * glass beyond it, so this is as far down as any of it can be seen.
+ */
+export function coamingRim(eye) {
+  const out = []
+  for (let i = 0; i <= 60; i++) out.push([lerp(-0.3, 0.3, i / 60), -1])
+  for (const row of coamingRidges()) {
+    const p = row.map(([x, y, z]) => [(x - eye.x) / (eye.z - z), (y - eye.y) / (eye.z - z)])
+    for (const o of out) {
+      // Straight lines stay straight when you look at them, so between two
+      // points of a ridge this is exact.
+      const j = p.findIndex((q) => q[0] >= o[0])
+      if (j < 1) continue
+      const k = (o[0] - p[j - 1][0]) / (p[j][0] - p[j - 1][0] || 1)
+      o[1] = Math.max(o[1], lerp(p[j - 1][1], p[j][1], k))
+    }
+  }
+  return out
+}
+
+function glareshield(B) {
+  const X = SHIELD_X
+  const prof = shieldProfile
   B.with(S.crackle, () =>
     B.skin(34, 11, (u, v) => {
       const x = lerp(-X, X, u)
@@ -195,7 +272,7 @@ function glareshield(B) {
   // hole either side for the sun to get in by, and it lights the footwells.
   B.with(S.black, () =>
     B.skin(6, 8, (u, v) => {
-      const z = lerp(-7.64, -8.3, v)
+      const z = lerp(-7.745, -8.3, v)
       return [lerp(-1, 1, u) * (sillX(z) + 0.012), SILL.y - 0.012, z]
     }),
   )
@@ -228,7 +305,7 @@ function glareshield(B) {
     for (const s of [-1, 1]) {
       const pts = [0.08, 0.35, 0.7, 1].map((t) => {
         const x = s * lerp(0.2, 0.165, t)
-        const c = CREST.y - (lipY(0) - lipY(x)) * 0.75
+        const c = CREST.y - (lipY(0) - lipY(x)) * 0.6
         return [x, lerp(lipY(x), c, t) + 0.0004, lerp(LIP_Z - 0.02, CREST.z, t)]
       })
       B.sweep(pts, [[-0.0016, -0.001], [0.0016, -0.001], [0.0016, 0.0012], [-0.0016, 0.0012]], {})
@@ -236,17 +313,67 @@ function glareshield(B) {
     for (let i = -7; i <= 7; i++) {
       if (Math.abs(i) < 2) continue
       const x = i * 0.036
-      const c = CREST.y - (lipY(0) - lipY(x / 0.84)) * 0.75
+      const c = CREST.y - (lipY(0) - lipY(x / 0.84)) * 0.6
       B.move(x, lerp(c, lipY(x), 0.08) + 0.0002, CREST.z + 0.045, () => B.turn('x', 8, () => B.box(0.026, 0.0015, 0.006, 0.0005)))
     }
   })
   for (const s of [-1, 1])
-    for (const [x, t] of [[0.225, 0.14], [0.315, 0.16], [0.385, 0.18], [0.2, 0.75], [0.27, 0.78]]) {
-      const c = CREST.y - (lipY(0) - lipY(x)) * 0.75
+    for (const [x, t] of [[0.17, 0.14], [0.27, 0.16], [0.35, 0.18], [0.16, 0.75], [0.25, 0.78]]) {
+      const c = CREST.y - (lipY(0) - lipY(x)) * 0.6
       B.move(s * x * lerp(1, 0.84, t), lerp(lipY(x), c, t) + 0.001, lerp(LIP_Z - 0.02, CREST.z, t), () =>
         B.turn('x', -82, () => B.with(S.darkMetal, () => B.lathe([[0.0036, -0.001], [0.0036, 0.0007], [0.0024, 0.0014], [0, 0.0014]], 8))),
       )
     }
+}
+
+/**
+ * The white metal the front panels are let into: the sheets behind the
+ * instruments, the bodies of the two vertical consoles, the pedestal between
+ * the pilot's shins, and what hangs under the coaming.
+ */
+function frontOffice(B) {
+  // Black behind the instrument panels, cut to the drape of the coaming.
+  B.with(S.black, () => B.poly([[-0.41, 0.7, -7.722], [0.41, 0.7, -7.722], [0.41, 0.835, -7.745], [0.3, 0.93, -7.76], [0.2, 1.022, -7.775], [-0.2, 1.022, -7.775], [-0.3, 0.93, -7.76], [-0.41, 0.835, -7.745]], [0, 0, 1]))
+  // Behind the stack, so that nobody can see past it to the shroud.
+  B.with(S.black, () => {
+    B.move(0, 0.875, -7.71, () => B.box(0.212, 0.17, 0.11, 0.004))
+    B.move(0, 0.71, -7.64, () => B.turn('x', -14, () => B.box(0.196, 0.17, 0.1, 0.004)))
+  })
+  B.with(S.light, () => {
+    // The pedestal: narrow, because the pilot's shins go either side of it.
+    const [, y, z] = PEDESTAL.origin
+    B.move(0, y - 0.29, z - 0.075, () => B.box(0.186, 0.56, 0.12, 0.006))
+  })
+  const rise = Math.tan((SLOPE.riseDeg * Math.PI) / 180)
+  const run = Math.cos((SLOPE.riseDeg * Math.PI) / 180) * SLOPE.len
+  for (const s of [-1, 1]) {
+    const roll = Math.tan((SLOPE.rollDeg * Math.PI) / 180)
+    // Tops of the body, a little under the panels that are screwed to it.
+    const at = (dx, t) => [s * (SLOPE.x + dx), SLOPE.y - 0.004 + rise * run * t + dx * roll, SLOPE.z - run * t]
+    const [ia, ib] = [at(-SLOPE.halfW, 0), at(-SLOPE.halfW, 1)]
+    const [oa, ob] = [at(SLOPE.halfW, 0), at(0.052, 1)]
+    B.with(S.light, () => {
+      B.poly([ia, oa, ob, ib], [0, 1, 1])
+      // The side by the pilot's shin, and the end he cannot see.
+      B.poly([ia, ib, [ib[0], 0.1, ib[2]], [ia[0], 0.1, ia[2]]], [-s, 0, 0])
+      B.poly([ib, ob, [ob[0], 0.1, ob[2]], [ib[0], 0.1, ib[2]]], [0, 0, -1])
+    })
+    // Circuit breakers down the inside of it, where a knee can find them.
+    B.with(S.black, () => B.move(s * (SLOPE.x - SLOPE.halfW - 0.001), 0.545, -7.575, () => B.box(0.006, 0.15, 0.062, 0.002)))
+    for (let i = 0; i < 10; i++) {
+      const p = [s * (SLOPE.x - SLOPE.halfW - 0.004), 0.484 + (i % 5) * 0.03, i < 5 ? -7.59 : -7.561]
+      B.with(S.yellow, () => B.rod(p, [p[0] - s * 0.003, p[1], p[2]], 0.0062, 0.0062, 6))
+      B.with(S.rubber, () => B.rod(p, [p[0] - s * 0.011, p[1], p[2]], 0.004, 0.0036, 6))
+    }
+    // The floodlight clipped under the coaming: a housing, a clamp, its lead.
+    B.with(S.frame, () => {
+      B.move(s * 0.318, 0.895, -7.705, () => B.turn('z', s * -38, () => B.box(0.05, 0.032, 0.034, 0.004)))
+      B.rod([s * 0.338, 0.878, -7.705], [s * 0.362, 0.858, -7.705], 0.0125, 0.0105, 10)
+    })
+    B.with({ ...S.thread, c: [0.4, 0.4, 0.38] }, () =>
+      B.sweep([[s * 0.36, 0.857, -7.705], [s * 0.374, 0.835, -7.7], [s * 0.372, 0.8, -7.7], [s * 0.392, 0.775, -7.7]], round(0.0022, 5), { up: [0, 0, 1] }),
+    )
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -290,30 +417,6 @@ function canopyFrame(B) {
   }
 
   for (const s of [-1, 1]) {
-    // The two windscreen posts. Slim, because they are edge-on to the pilot:
-    // that is the whole trick of a windscreen you can see a carrier through.
-    const post = Array.from({ length: 15 }, (_, i) => postPoint(s, i / 14))
-    B.with(S.frame, () =>
-      B.sweep(post, [[-0.0115, -0.02], [0.0115, -0.02], [0.0115, 0.012], [0.007, 0.019], [-0.007, 0.019], [-0.0115, 0.012]], {
-        ups: toEye, wear: (e) => (e === 2 || e === 4 ? 0.7 : 0),
-      }),
-    )
-    // The sealant either side of it, where the glass is bedded.
-    for (const k of [-1, 1])
-      B.with(S.rubber, () =>
-        B.sweep(post, [[k * 0.0135 - 0.003, -0.02], [k * 0.0135 + 0.003, -0.02], [k * 0.0135 + 0.002, -0.006], [k * 0.0135 - 0.002, -0.006]], { ups: toEye }),
-      )
-    for (let i = 1; i < 16; i++) {
-      const p = postPoint(s, i / 16)
-      const d = new THREE.Vector3(E.x - p[0], E.y - p[1], E.z - p[2]).normalize()
-      const m = new THREE.Matrix4().compose(
-        new THREE.Vector3(...p).addScaledVector(d, 0.0188),
-        new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), d),
-        new THREE.Vector3(1, 1, 1),
-      )
-      B.at(m, () => B.with(S.darkMetal, () => rivet(B, 0.0031)))
-    }
-
     // Sill: windscreen base round to the canopy rail and all the way aft.
     const rail = []
     for (let i = 0; i <= 34; i++) {
@@ -382,9 +485,9 @@ function mirrorsAndHandles(B) {
 
 /** Three mirrors on the bow. `arm` reaches from the back of one to the frame. */
 export const MIRRORS = [
-  { at: [-0.303, 1.243, -7.36], w: 0.1, h: 0.044, yaw: -30, pitch: 4, roll: 17, arm: [-0.004, 0.012, -0.012] },
-  { at: [0, 1.403, -7.338], w: 0.15, h: 0.046, yaw: 0, pitch: 16, roll: 0, arm: [0, 0.02, -0.012] },
-  { at: [0.303, 1.243, -7.36], w: 0.1, h: 0.044, yaw: 30, pitch: 4, roll: -17, arm: [0.004, 0.012, -0.012] },
+  { at: [-0.318, 1.255, -7.425], w: 0.1, h: 0.044, yaw: -32, pitch: 4, roll: 17, arm: [-0.012, 0.012, -0.03] },
+  { at: [0, 1.403, -7.475], w: 0.15, h: 0.046, yaw: 0, pitch: 20, roll: 0, arm: [0, 0.02, -0.012] },
+  { at: [0.318, 1.255, -7.425], w: 0.1, h: 0.044, yaw: 32, pitch: 4, roll: -17, arm: [0.012, 0.012, -0.03] },
 ]
 
 /** Mirror frame: +Z is the way the glass faces, back at the pilot. */
@@ -399,38 +502,21 @@ export function mirrorMatrix(m) {
 
 /* ------------------------------------------------------------------ */
 
-/** The combiner's outline from the eye: [u, v] tangents, counter-clockwise. */
-export function glassOutline(grow = 0, steps = 6) {
-  const g = HUD_GLASS
-  const r = g.halfV * g.corner
-  const out = []
-  const hu = g.halfU
-  const hv = g.halfV
-  for (const [sx, sy, a0] of [[1, -1, -90], [1, 1, 0], [-1, 1, 90], [-1, -1, 180]])
-    for (let i = 0; i <= steps; i++) {
-      const a = ((a0 + (i / steps) * 90) * Math.PI) / 180
-      out.push([sx * (hu - r) + Math.cos(a) * (r + grow), g.centreV + sy * (hv - r) + Math.sin(a) * (r + grow)])
-    }
-  return out
-}
-
-/** The housing under the combiner, whose aft face carries the ACM panel. */
-export const HOUSING = { w: 0.212, aft: -7.603, fwd: -7.735, yLow: 1.028, yHigh: 1.0735 }
-
+/** The face of the weapons panel's housing: origin at its middle. */
 export function acmMatrix() {
-  const m = new THREE.Matrix4().makeRotationX((-11 * Math.PI) / 180)
-  m.setPosition(0, (HOUSING.yLow + HOUSING.yHigh) / 2 - 0.0008, HOUSING.aft + 0.0008)
+  const m = new THREE.Matrix4().makeRotationX((-HOUSING.leanDeg * Math.PI) / 180)
+  m.setPosition(0, (HOUSING.yLow + HOUSING.yHigh) / 2, HOUSING.aft + 0.0006)
   return m
 }
 
-function hudMount({ B }) {
+function acmHousing({ B }) {
   const H = HOUSING
   const w = H.w / 2
   // A wedge: high at the back where the switches are, falling away forward so
   // that none of it stands between the pilot and the ramp.
-  const lean = 0.0045
-  const a = [[-w, H.yLow, H.aft + lean], [w, H.yLow, H.aft + lean], [w - 0.004, H.yHigh, H.aft - lean], [-w + 0.004, H.yHigh, H.aft - lean]]
-  const f = [[-w, H.yLow, H.fwd], [w, H.yLow, H.fwd], [w - 0.012, 1.05, H.fwd], [-w + 0.012, 1.05, H.fwd]]
+  const { lean, aft, fwd } = housingTop()
+  const a = [[-w, H.yLow, H.aft + lean], [w, H.yLow, H.aft + lean], aft[1], aft[0]]
+  const f = [[-w, H.yLow, H.fwd], [w, H.yLow, H.fwd], fwd[1], fwd[0]]
   B.with(S.crackle, () => {
     B.poly(a, [0, 0, 1])
     B.poly([a[3], a[2], f[2], f[3]], [0, 1, 0])
@@ -438,79 +524,202 @@ function hudMount({ B }) {
     B.poly([a[1], a[2], f[2], f[1]], [1, 0, 0])
     B.poly(f, [0, 0, -1])
   })
-  // The projector's lens, sunk in the top.
-  B.move(0, 1.0572, -7.657, () =>
-    B.turn('x', -90 + 10.6, () => {
-      B.with(S.bezel, () => B.ring(0.04, 0.035, 0.0042, 0.001, 26))
+  B.move(...LENS.at, () =>
+    B.turn('x', -90 + LENS.leanDeg, () => {
+      B.with(S.bezel, () => B.ring(LENS.r, 0.035, LENS.h, 0.001, 26))
       B.with({ c: [0.012, 0.02, 0.016], rough: 0.06, metal: 0, kind: KIND.FACE }, () => B.disc(0.0355, 0.002, null, 26))
     }),
   )
-  // The frame round the glass: a hand's breadth across and three millimetres of
-  // metal, because the pilot is looking past it at the ship.
-  const loop = glassOutline(0.0025).map(([u, v]) => onHudGlass(u, v))
-  const n = new THREE.Vector3(0, Math.sin((HUD_GLASS.leanDeg * Math.PI) / 180), Math.cos((HUD_GLASS.leanDeg * Math.PI) / 180))
-  B.with(S.bezel, () =>
-    B.sweep(loop, [[0, -0.0035], [0.0022, -0.0035], [0.0022, 0.0035], [0, 0.0035]], {
-      up: [n.x, -n.y, n.z], closed: true, wear: (e) => (e === 2 ? 0.55 : 0),
-    }),
+}
+
+/**
+ * The casting round the flat centre pane.
+ *
+ * Heavy, because it carries the bird-proof glass and the front of the canopy
+ * sits on it, and it is the thing you look round on every approach: a tall round
+ * hole a dozen degrees either side of the nose, with legs as wide as your hand.
+ * The hole runs up to the bow and there is next to no metal over it.
+ */
+function windscreenFrame(B) {
+  const N = 56
+  const ang = (t) => t * Math.PI * 2
+  const ring = (from, to, nv, style, wear) =>
+    B.with(style, () =>
+      B.skin(N, nv, (u, v) => {
+        const a = ang(u)
+        const p = from(a)
+        const q = to(a)
+        return p.map((x, i) => lerp(x, q[i], v))
+      }, { wear, flip: true }),
+    )
+  const mix = (a, k, near) => {
+    const p = outline(OPENING, a)
+    const q = outline(FRAME, a)
+    return onPane(lerp(p[0], q[0], k), lerp(p[1], q[1], k), near)
+  }
+  const glass = (a) => mix(a, 0, 1)
+  const lip = (a) => mix(a, 0.13, 0.955)
+  const shoulder = (a) => mix(a, 0.9, 0.95)
+  // The reveal: the depth of the frame, seen slantwise, down to the seal.
+  ring(glass, lip, 1, { ...S.black, rough: 0.7 }, null)
+  ring(lip, shoulder, 2, { ...S.black, c: [0.042, 0.043, 0.045] }, (_u, v) => (v < 0.05 ? 0.85 : v > 0.95 ? 0.5 : 0))
+  ring(shoulder, (a) => mix(a, 1, 1.0), 1, { ...S.black, rough: 0.6 }, null)
+  // The bead of sealant the glass is bedded on, gone the colour of old brass.
+  const loop = Array.from({ length: N }, (_, i) => mix(ang(i / N), 0.012, 0.994))
+  B.with({ c: [0.16, 0.12, 0.045], rough: 0.6, metal: 0, kind: KIND.PLASTIC }, () =>
+    B.sweep(loop, round(0.0018, 4), { ups: toEye, closed: true }),
   )
-  // Its two legs down to the housing.
-  for (const s of [-1, 1]) {
-    const g = HUD_GLASS
-    const top = onHudGlass(s * (g.halfU + 0.0075), g.centreV + g.halfV * 0.1)
-    const low = onHudGlass(s * (g.halfU + 0.0075), g.centreV - g.halfV * 0.9)
-    const foot = [s * 0.1035, 1.05, -7.69]
-    B.with(S.bezel, () =>
-      B.sweep([top, low, foot], [[-0.0016, -0.008], [0.0016, -0.008], [0.0016, 0.008], [-0.0016, 0.008]], {
-        ups: () => [0, 0.35, 1], wear: (e) => (e === 1 || e === 3 ? 0 : 0.5),
-      }),
+  // Bolts: a close row round the hole and an open one outside it.
+  const bolt = (a, k, r, st) => {
+    const p = new THREE.Vector3(...mix(a, k, 0.9535))
+    const d = new THREE.Vector3(E.x - p.x, E.y - p.y, E.z - p.z).normalize()
+    B.at(new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), d), new THREE.Vector3(1, 1, 1)), () =>
+      B.with(st, () => rivet(B, r)),
     )
-    for (const t of [0.15, 0.55, 0.9]) {
-      const p = top.map((v, i) => lerp(v, low[i], t))
-      B.move(p[0] + s * 0.0014, p[1], p[2], () => B.turn('y', s * 90, () => B.with(S.darkMetal, () => rivet(B, 0.0026))))
-    }
   }
-}
-
-/** The approach indexer. HUD.js draws the same three shapes over it. */
-function indexer({ B, L }) {
-  const t = 0.6
-  const k = INDEXER.unit * t
-  const c = new THREE.Vector3(E.x + INDEXER.u * t, E.y + INDEXER.v * t, E.z - t)
-  // Square to the pilot's eye, or its lamps would not sit under the symbology.
-  const face = new THREE.Matrix4().compose(c, new THREE.Quaternion(), new THREE.Vector3(k, k, k))
-  B.at(face, () => {
-    B.with(S.black, () => B.move(0, 0, -17, () => B.box(34, 82, 32, 3)))
-    B.with(S.bezel, () =>
-      B.sweep([[-13, -37, -0.6], [13, -37, -0.6], [13, 37, -0.6], [-13, 37, -0.6]], [[0, 0], [3.4, 0], [3.4, 7], [0, 7]], {
-        up: [0, 0, 1], closed: true, wear: (e) => (e === 2 ? 0.5 : 0),
-      }),
-    )
-    B.with(S.rubber, () => B.card(0, 0, -0.7, 27, 75, null))
-  })
-  // Green, amber, red, as HUD.js and the trainer have them.
-  const lamp = (id, c2, fn) =>
-    L.at(face, () => L.live(LIVE.LAMP, id, 110, [0, 0, 0], false, () => L.with({ c: c2, rough: 0.3, metal: 0, kind: KIND.FACE }, fn)))
-  const chev = (y, d) => () => {
+  // Down both legs, from the stall lights to the coaming, the edge of the casting
+  // is ribbed like the side of a coin: one low ridge every four tenths of a degree.
+  const RIBS = 42
+  const [high, step] = [2.6, 0.43]
+  const beside = (el) => {
+    const k = (el - OPENING.centreDeg) / OPENING.halfHDeg
+    return Math.asin(Math.sign(k) * Math.pow(Math.abs(k), OPENING.power / 2))
+  }
+  const ribbed = [beside(high), beside(high - RIBS * step)]
+  B.with({ ...S.black, c: [0.05, 0.051, 0.053], rough: 0.45 }, () => {
     for (const s of [-1, 1])
-      L.poly([[0, y - d * 5, 0], [s * 9, y + d * 5, 0], [s * 9, y + d * 8.4, 0], [0, y - d * 1.4, 0]], [0, 0, 1])
-  }
-  lamp(ID.L_SLOW, [0.005, 0.048, 0.011], chev(25, 1))
-  lamp(ID.L_ON, [0.062, 0.027, 0.003], () => {
-    for (let i = 0; i < 20; i++) {
-      const a = (i / 20) * Math.PI * 2
-      const b = ((i + 1) / 20) * Math.PI * 2
-      L.poly([[Math.cos(a) * 7.6, Math.sin(a) * 7.6, 0], [Math.cos(a) * 10.6, Math.sin(a) * 10.6, 0], [Math.cos(b) * 10.6, Math.sin(b) * 10.6, 0], [Math.cos(b) * 7.6, Math.sin(b) * 7.6, 0]], [0, 0, 1])
-    }
+      for (let i = 0; i < RIBS; i++) {
+        const at = (n, k, near) => {
+          const a = beside(high - (i + n) * step)
+          return mix(s > 0 ? a : Math.PI - a, k, near)
+        }
+        const crest = [at(0.5, 0.17, 0.942), at(0.5, 0.36, 0.942)]
+        for (const [n, tilt] of [[0.06, 1], [0.94, -1]])
+          B.poly([at(n, 0.15, 0.953), at(n, 0.38, 0.953), crest[1], crest[0]], [0, tilt, 1], 0.25)
+      }
   })
-  lamp(ID.L_FAST, [0.062, 0.005, 0.0035], chev(-25, -1))
-  // Bracketed off the windscreen post.
-  const at = postPoint(-1, 0.46)
-  B.with(S.darkMetal, () => B.rod([c.x - 0.008, c.y, c.z - 0.012], [at[0], at[1] - 0.004, at[2] + 0.008], 0.0045, 0.0045, 8))
+  for (let i = 0; i < 34; i++) {
+    const a = (-0.2 + (i / 33) * 1.4) * Math.PI
+    const up = Math.asin(Math.sin(a))
+    if (up > ribbed[0]) bolt(a, 0.24, 0.0028, S.darkMetal)
+    if (i % 2) bolt(a, 0.8, 0.0034, S.frame)
+  }
 }
 
-/** The whiskey compass, up in the corner where the post meets the bow. */
-export const COMPASS = { at: [0.214, 1.345, -7.43], r: 0.019 }
+/** Something fixed to the frame, square to the pilot's eye, in millimetres. */
+function facing({ az, el, near }, fn) {
+  const r = Math.PI / 180
+  const p = new THREE.Vector3(...onPane(Math.tan(az * r), Math.tan(el * r), near))
+  const m = new THREE.Matrix4().lookAt(new THREE.Vector3(E.x, E.y, E.z), p, new THREE.Vector3(0, 1, 0))
+  fn(m.scale(new THREE.Vector3(0.001, 0.001, 0.001)).setPosition(p), p)
+}
+
+/**
+ * The lights on the windscreen frame.
+ *
+ * On the left leg the approach indexer, outboard, and beside it five cautions;
+ * on the right leg the three threat lights and, under them, the standby compass.
+ * A stall light each side above. Most of these are dark on a good day, and dark
+ * is what they are here: only the ones the trainer can truthfully light are
+ * wired to anything.
+ */
+function frameLights({ B, L, A }) {
+  const box = (w, h, d) => {
+    B.with(S.black, () => B.move(0, 0, -d / 2, () => B.box(w, h, d, 1.6)))
+  }
+  /** A legend that is read by its own light. `ink` on `bg` when lit. */
+  const legend = (y, w, h, text, ink, bg, id) => {
+    const dim = (hex, k) => `#${new THREE.Color(hex).multiplyScalar(k).getHexString()}`
+    const art = A.piece(w + 5, h + 5, (p) => {
+      p.fill(dim(bg, 0.014))
+      p.text(text, 0, 0, text.includes('\n') ? 3.1 : 3.6, dim(ink, 0.05), 'center', 700, 0.86)
+    }, 1.6)
+    B.with(S.bezel, () => B.card(0, y, 0.6, w + 2, h + 1.6, null))
+    const G = id ? L : B
+    // Well inside the edge of the print, or a lit lamp picks up a hot rim from
+    // whatever is next to it on the sheet.
+    const [u0, v0, u1, v1] = art.rect
+    const [du, dv] = [((u1 - u0) * 2.5) / (w + 5), ((v1 - v0) * 2.5) / (h + 5)]
+    const put = () => G.with(S.print, () => G.card(0, y, 1, w, h, [u0 + du, v0 + dv, u1 - du, v1 - dv]))
+    if (id) L.live(LIVE.LAMP, id, 110, [0, 0, 0], false, put)
+    else put()
+  }
+  const RED = '#ff2a18'
+  const GRN = '#38ff62'
+  const INK = '#0c0504'
+
+  facing(CAUTIONS, (m) => {
+    B.at(m, () => box(31, 66, 46))
+    L.at(m, () => B.at(m, () => {
+      legend(25, 25, 9.6, 'WHEELS', INK, RED, ID.L_WHEELS)
+      legend(12.6, 25, 9.6, 'BRAKES', INK, RED)
+      legend(0.2, 25, 9.6, 'ACLS/AP', GRN, INK)
+      legend(-12.2, 25, 9.6, 'NWS ENGA', GRN, INK)
+      legend(-24.8, 25, 10.4, 'AUTO\nTHROT', GRN, INK, ID.L_ATHR)
+    }))
+  })
+  facing(THREATS, (m) => {
+    B.at(m, () => {
+      box(30, 42, 40)
+      legend(12.8, 24, 10.4, 'SAM', INK, RED)
+      legend(0, 24, 10.4, 'AAA', INK, RED)
+      legend(-12.8, 24, 10.4, 'AI', INK, RED)
+    })
+  })
+  for (const s of [-1, 1])
+    facing({ ...STALLS, az: s * STALLS.az }, (m) => {
+      B.at(m, () => {
+        box(48, 26, 24)
+        legend(0, 40, 13, s < 0 ? 'L STALL' : 'R STALL', INK, RED)
+        for (const x of [-22, 22]) B.move(x, 10.5, 0, () => B.with(S.darkMetal, () => rivet(B, 1.7)))
+      })
+    })
+
+  // ---- the indexer -----------------------------------------------------------
+  facing(INDEXER, (m, c) => {
+    B.at(m, () => {
+      B.with(S.black, () => B.move(0, 0, -13, () => B.box(33, 74, 26, 3)))
+      B.with(S.bezel, () =>
+        B.sweep([[-12.5, -33, -0.6], [12.5, -33, -0.6], [12.5, 33, -0.6], [-12.5, 33, -0.6]], [[0, 0], [2.6, 0], [2.6, 5], [0, 5]], {
+          up: [0, 0, 1], closed: true, wear: (e) => (e === 2 ? 0.5 : 0),
+        }),
+      )
+      B.with(S.rubber, () => B.card(0, 0, 0.3, 26, 67, null))
+      B.move(11, 38, -13, () => B.with(S.darkMetal, () => B.rod([-22, 0, 0], [0, 0, 0], 2, 2, 8)))
+    })
+    const lamp = (id, c2, fn) =>
+      L.at(m, () => L.live(LIVE.LAMP, id, 110, [0, 0, 0], false, () => L.with({ c: c2, rough: 0.3, metal: 0, kind: KIND.FACE }, fn)))
+    // Two bars leaning together, not a joined chevron: a V for slow, which says
+    // nose down, and the same thing stood on its head for fast.
+    const bars = (y, d) => () => {
+      for (const s of [-1, 1]) {
+        const q = [[s * 3, y - d * 7.4], [s * 6.2, y - d * 7.4], [s * 10.4, y + d * 7.4], [s * 7.2, y + d * 7.4]]
+        L.poly((s * d > 0 ? q : q.slice().reverse()).map(([x, v]) => [x, v, 0.9]), [0, 0, 1])
+      }
+    }
+    lamp(ID.L_SLOW, [0.005, 0.048, 0.011], bars(21.5, 1))
+    lamp(ID.L_ON, [0.062, 0.031, 0.003], () => {
+      // The doughnut, in two halves with a gap either side.
+      const n = 10
+      for (const h of [0, Math.PI])
+        for (let i = 0; i < n; i++) {
+          const a = h + 0.2 + (i / n) * (Math.PI - 0.4)
+          const b = h + 0.2 + ((i + 1) / n) * (Math.PI - 0.4)
+          const at = (t, r) => [Math.cos(t) * r, Math.sin(t) * r, 0.9]
+          L.poly([at(a, 6.6), at(a, 9.8), at(b, 9.8), at(b, 6.6)], [0, 0, 1])
+        }
+    })
+    lamp(ID.L_FAST, [0.062, 0.005, 0.0035], bars(-21.5, -1))
+    // The arm that holds it off the leg of the frame.
+    const arm = onPane(Math.tan(-15.8 * Math.PI / 180), Math.tan(INDEXER.el * Math.PI / 180), 0.955)
+    B.with(S.darkMetal, () => {
+      for (const dy of [-0.02, 0.02]) B.rod([c.x, c.y + dy, c.z - 0.014], [arm[0], arm[1] + dy, arm[2]], 0.0045, 0.0045, 8)
+    })
+  })
+}
+
+/** The standby compass, hung off the outside of the right leg of the frame. */
+export const COMPASS = { at: onPane(Math.tan(0.365), Math.tan(-0.165), 0.74), r: 0.019 }
 
 function compass({ B, L, A }) {
   const C = COMPASS
@@ -518,35 +727,52 @@ function compass({ B, L, A }) {
   const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(E.x - c.x, E.y - c.y, E.z - c.z).normalize())
   const m = new THREE.Matrix4().compose(c, q, new THREE.Vector3(0.001, 0.001, 0.001))
   // A strip of the whole horizon with a bit over at each end, so that the
-  // window never runs off it.
-  const strip = A.piece(260, 11, (p) => {
-    p.fill('#0a0b0b')
-    for (let d = -60; d <= 420; d += 10) {
-      const x = ((d - 180) / 480) * 260
-      p.line(x, -5.5, x, d % 30 ? -2.8 : -1.2, '#dfe2dc', 0.6)
+  // window never runs off it. It runs BACKWARDS: the magnets hold the card still
+  // and you are looking at the near side of it, where the figures have to read
+  // up to the left to come out right under the line.
+  const [LONG, SPAN] = [160, 480]
+  const strip = A.piece(LONG, 15, (p) => {
+    p.fill('#0a0b0d')
+    for (let d = -60; d <= 420; d += 5) {
+      const x = ((180 - d) / SPAN) * LONG
+      p.line(x, -4.6, x, d % 30 ? -2.4 : -1.4, '#dfe2dc', d % 30 ? 0.4 : 0.8)
       const h = (d + 360) % 360
-      if (d % 30 === 0) p.text({ 0: 'N', 90: 'E', 180: 'S', 270: 'W' }[h] ?? h / 10, x, 2.2, 4.8, '#dfe2dc', 'center', 700)
+      if (d % 30 === 0) p.text({ 0: 'N', 90: 'E', 180: 'S', 270: 'W' }[h] ?? h / 10, x, 1.7, 5, '#dfe2dc', 'center', 600)
     }
-  }, 1)
+  }, 1.6)
+  const [WIN, TALL] = [26, 15]
   B.at(m, () => {
+    // A square instrument with a round clamp ring, and in that a letter-box.
     B.with(S.black, () => {
-      B.move(0, 0, -13.5, () => B.box(44, 40, 24, 5))
-      B.lathe([[21, 0], [21, 4], [18.4, 6], [17, 6], [16, 1]], 24, (k) => (k === 2 ? 0.8 : 0))
-      B.move(0, -23, -2, () => B.box(26, 7, 12, 1.5))
+      B.move(0, 0, -13.5, () => B.box(45, 44, 26, 2))
+      B.lathe([[20.5, -0.5], [20.5, 1.6], [19.6, 2.4], [0, 2.4]], 28, (k) => (k === 1 ? 0.7 : 0))
+      B.move(0, -14.6, 2.4, () => B.slab(16, 6, 1.2, 0.5))
+      B.move(0, 13.6, 2.4, () => B.slab(20, 4, 0.8, 0.4))
     })
-    B.with(S.darkMetal, () => B.rod([0, 18, -12], [6, 34, -16], 4, 4, 8))
+    const [x, y] = [WIN / 2, TALL / 2]
+    B.with(S.bezel, () =>
+      B.sweep([[-x, -y, 2.4], [x, -y, 2.4], [x, y, 2.4], [-x, y, 2.4]], [[0, 0], [1.6, 0], [1.6, 1.3], [0, 1.3]], {
+        up: [0, 0, 1], closed: true, wear: (e) => (e === 2 ? 0.6 : 0),
+      }),
+    )
+    for (const sx of [-1, 1])
+      for (const sy of [-1, 1]) B.move(sx * 19, sy * 18.6, -0.5, () => B.with(S.darkMetal, () => rivet(B, 2)))
+    // Its hood, and the arm in to the frame.
+    B.with(S.black, () => B.move(0, 23.4, -8, () => B.turn('x', -6, () => B.box(49, 2, 32, 0.8))))
   })
+  const leg = onPane(Math.tan(0.275), Math.tan(-0.15), 0.96)
+  B.with(S.darkMetal, () => B.rod([c.x - 0.012, c.y + 0.006, c.z - 0.022], leg, 0.0055, 0.0055, 8))
   const [u0, v0, u1, v1] = strip.rect
-  const per = ((u1 - u0) * 360) / 480
-  const zero = u0 + ((u1 - u0) * 60) / 480
-  const half = ((u1 - u0) * 28) / 260 / 2
+  const per = ((u0 - u1) * 360) / SPAN
+  const zero = (u0 + u1) / 2 + ((u1 - u0) * 180) / SPAN
+  const half = ((u1 - u0) * WIN) / LONG / 2
   L.at(m, () =>
     L.live(LIVE.SCROLLX, ID.COMPASS, per, [0, 0, 0], false, () =>
-      L.with(S.face, () => L.card(0, 0, 1.4, 27, 11.5, [zero - half, v0, zero + half, v1])),
+      L.with(S.face, () => L.card(0, 0, 2.7, WIN, TALL, [zero - half, v0, zero + half, v1])),
     ),
   )
   B.at(m, () => {
-    B.with(S.needle, () => B.card(0, 0, 2.4, 0.7, 12, null))
+    B.with(S.needle, () => B.card(0, 0, 3, 0.5, TALL, null))
   })
 }
 
@@ -616,12 +842,91 @@ function seat(B) {
   })
 }
 
-/** A sleeve of cloth along a bone: `r(t, a)` is its radius. */
-function sleeve(B, bone, r, n = 14, m = 18, up = [0, 1, 0]) {
+/**
+ * What is behind you: the second man's office, from its front.
+ *
+ * He is there already, and so are his controls, but nothing stood round them:
+ * past your own headrest you looked straight through at the sea. This is what
+ * hides it - the back of his instrument panel, which stands right behind the
+ * bulkhead with a padded roll along the top, the tub he sits in, and the seat
+ * behind his shoulders. All of it is seen past a headrest or upside down in a
+ * break, so all of it is plain.
+ */
+function backOffice(B) {
+  const W = 0.412
+  // The hump: level over the middle, then off the shoulders to the sill. Lower
+  // than a pilot's coaming, because a RIO looks out sideways.
+  const top = (x) => lerp(1.14, 0.93, smooth(Math.min(Math.max((Math.abs(x) - 0.325) / (W - 0.325), 0), 1)))
+  const across = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(lerp(-W, W, i / n)))
+  B.with(S.black, () =>
+    B.skin(20, 4, (u, v) => {
+      const x = lerp(-W, W, u)
+      // Up the back of it, over, and down to the instruments on his side.
+      const [k, z] = [[0, -5.965], [0.86, -5.94], [1, -5.895], [0.98, -5.8], [0.2, -5.74]][Math.round(v * 4)]
+      return [x, lerp(0.8, top(x), k), z]
+    }, { flip: true }),
+  )
+  B.with({ c: [0.018, 0.018, 0.019], rough: 0.66, metal: 0, kind: KIND.LEATHER }, () =>
+    B.sweep(across(20, (x) => [x, top(x) + 0.004, -5.795]), round(0.0125, 7), { up: [0, 0, 1] }),
+  )
+  // The boxes on the back of the panel and the looms that go down from them.
+  B.with(S.frame, () => {
+    for (const [x, y, w, h] of [[-0.1, 1.0, 0.17, 0.12], [0.1, 1.01, 0.18, 0.1], [-0.27, 0.985, 0.1, 0.09], [0.27, 0.98, 0.1, 0.1]])
+      B.move(x, y, -5.965, () => B.box(w, h, 0.05, 0.005))
+  })
+  B.with(S.rubber, () => {
+    for (const x of [-0.2, -0.045, 0.21, 0.225]) B.rod([x, 0.89, -5.975], [x * 0.96, 0.99, -5.972], 0.007, 0.007, 6)
+  })
+  // The rail he pulls himself round by when he checks six.
+  B.with(S.darkMetal, () =>
+    B.sweep([[-0.13, 1.13, -5.85], [-0.13, 1.162, -5.85], [-0.115, 1.173, -5.85], [0.115, 1.173, -5.85], [0.13, 1.162, -5.85], [0.13, 1.13, -5.85]], round(0.0075, 8), { up: [0, 0, 1] }),
+  )
+  // The bottom rail of the canopy, standing on the sill either side of him.
+  B.with(S.frame, () => {
+    for (const s of [-1, 1]) {
+      const rail = Array.from({ length: 13 }, (_, i) => {
+        const z = lerp(-5.94, -4.28, i / 12)
+        return [s * (z > -5.6 ? canopyAt(z).half : 0.43), SILL.y + 0.006, z]
+      })
+      B.sweep(rail, [[-0.016, 0], [0.016, 0], [0.012, 0.055], [-0.012, 0.055]], { wear: (e) => (e === 2 ? 0.6 : 0) })
+    }
+  })
+  // The tub, and the deck behind his seat.
+  const zs = [-5.96, -4.32]
+  const wall = (z) => (z > -5.6 ? canopyAt(z).half : SILL.halfW) - 0.004
+  B.with(S.grey, () => {
+    for (const s of [-1, 1]) {
+      B.skin(2, 6, (u, v) => {
+        const z = lerp(...zs, v)
+        return [s * (wall(z) - (u > 0.4 ? 0.02 : 0)), [0.84, 0.72, 0.42][Math.round(u * 2)], z]
+      }, { flip: s < 0 })
+      // The top of his side console, with the shadow line where the sill hangs over.
+      B.move(s * 0.31, 0.655, -5.36, () => B.box(0.17, 0.03, 0.86, 0.004))
+    }
+    B.poly([[-W, 0.42, zs[0]], [W, 0.42, zs[0]], [0.33, 0.42, zs[1]], [-0.33, 0.42, zs[1]]], [0, 1, 0])
+    B.poly([[-0.36, 0.42, -4.74], [0.36, 0.42, -4.74], [0.36, 0.86, -4.66], [-0.36, 0.86, -4.66]], [0, 0, 1])
+    B.poly([[-0.37, 0.86, -4.86], [0.37, 0.86, -4.86], [0.33, 0.9, zs[1]], [-0.33, 0.9, zs[1]]], [0, 1, 0])
+  })
+  // His seat: the back of it either side of him and the headbox over the helmet.
+  B.with(S.black, () => {
+    B.move(0, 0.86, -5.03, () => B.turn('x', 9, () => B.box(0.42, 0.74, 0.09, 0.01)))
+    B.move(0, 1.29, -4.97, () => B.box(0.23, 0.25, 0.13, 0.012))
+    for (const s of [-1, 1]) B.move(s * 0.185, 0.95, -4.94, () => B.turn('x', 9, () => B.box(0.032, 0.92, 0.05, 0.005)))
+  })
+  for (const s of [-1, 1])
+    for (let i = 0; i < 5; i++) {
+      const at = (t) => [s * 0.05 + Math.cos(t * Math.PI) * 0.03, 1.412 + Math.sin(t * Math.PI) * 0.055, -4.99]
+      B.with(i % 2 ? S.black : S.yellow, () => B.sweep([at(i / 5), at((i + 0.5) / 5), at((i + 1) / 5)], round(0.0062, 5), { up: [0, 0, 1] }))
+    }
+}
+
+/** A sleeve of cloth along a bone, or part of one: `r(t, a)` is its radius. */
+function sleeve(B, bone, r, n = 14, m = 18, up = [0, 1, 0], [from, to] = [0, 1]) {
   const P = bone.map((p) => new THREE.Vector3(...p))
   const curve = new THREE.CatmullRomCurve3(P)
   const U = new THREE.Vector3(...up)
-  B.skin(m, Math.ceil(n * 0.72) * (bone.length - 1), (u, v) => {
+  B.skin(m, Math.ceil(n * 0.72) * (bone.length - 1), (u, along) => {
+    const v = lerp(from, to, along)
     const p = curve.getPoint(v)
     const t = curve.getTangent(v)
     const s = new THREE.Vector3().crossVectors(t, U).normalize()
@@ -644,19 +949,21 @@ export function buildLegs(B) {
   const fold = (v, a, s) =>
     Math.sin(v * 34 + Math.sin(a * 2 + s) * 2.2 + s) * 0.0022 * (0.4 + Math.sin(a + 0.6) * 0.6) +
     Math.sin(v * 13 + a * 3 + s * 2) * 0.003
+  // Hip to ankle in one piece, and the g-suit a second skin over the same shape.
+  // They were three tubes pushed into one another, and wherever the folds of two
+  // of them disagreed an edge stood out of the knee as a spike.
+  const girth = [0.088, 0.083, 0.072, 0.066, 0.056, 0.036]
+  const leg = (v, a, s) => {
+    const k = Math.min(v * 5, 4.999)
+    const i = Math.floor(k)
+    return lerp(girth[i], girth[i + 1], smooth(k - i)) * (1 + 0.05 * Math.cos(a * 2)) + fold(v * 2, a, s)
+  }
   for (const s of [-1, 1]) {
-    const hip = [s * 0.095, 0.5, -6.62]
-    const mid = [s * 0.125, 0.555, -6.88]
-    const knee = [s * 0.158, 0.57, -7.14]
-    B.with(CLOTH, () =>
-      sleeve(B, [hip, mid, knee, [s * 0.162, 0.5, -7.235]], (v, a) => lerp(0.088, 0.064, smooth(Math.min(v * 1.25, 1))) * (1 + 0.05 * Math.cos(a * 2)) + fold(v, a, s) * 1.1, 11, 20, [0, 1, 0.3]),
-    )
-    B.with(CLOTH, () =>
-      sleeve(B, [[s * 0.162, 0.53, -7.2], [s * 0.158, 0.38, -7.34], [s * 0.145, 0.2, -7.56]], (v, a) => lerp(0.06, 0.046, v) + fold(v, a, s + 2), 9, 16, [0, 0.4, 1]),
-    )
-    // The g-suit: zipped over the thigh, darker, with its lacing.
+    const bone = [[s * 0.095, 0.5, -6.62], [s * 0.125, 0.555, -6.88], [s * 0.156, 0.566, -7.12], [s * 0.161, 0.49, -7.255], [s * 0.156, 0.34, -7.395], [s * 0.145, 0.2, -7.56]]
+    B.with(CLOTH, () => sleeve(B, bone, (v, a) => leg(v, a, s), 8, 20, [0, 1, 0.3]))
+    // Zipped over the thigh, darker, and turned under at both ends.
     B.with(CLOTH_DARK, () =>
-      sleeve(B, [[s * 0.106, 0.522, -6.7], [s * 0.13, 0.557, -6.9], [s * 0.15, 0.569, -7.06]], (v, a) => lerp(0.091, 0.075, v) + fold(v, a, s + 5) * 0.6 + 0.0015, 8, 20, [0, 1, 0.3]),
+      sleeve(B, bone, (v, a) => leg(v, a, s) + 0.0045 * Math.min(smooth(Math.min((v - 0.07) / 0.03, 1)), smooth(Math.min((0.37 - v) / 0.03, 1))) - 0.0015, 4, 20, [0, 1, 0.3], [0.07, 0.37]),
     )
     // Boots on the pedals.
     B.with({ c: [0.014, 0.013, 0.012], rough: 0.55, metal: 0, kind: KIND.LEATHER }, () =>
@@ -683,19 +990,26 @@ export function buildLegs(B) {
 }
 
 function pedals(B) {
-  for (const s of [-1, 1]) {
-    B.with(S.darkMetal, () => {
-      B.move(s * 0.13, 0.23, -7.87, () => B.turn('x', -24, () => B.box(0.11, 0.1, 0.012, 0.003)))
-      for (let i = 0; i < 4; i++) B.move(s * 0.13, 0.2 + i * 0.022, -7.862 - i * 0.009, () => B.box(0.1, 0.005, 0.01, 0.001))
-      B.rod([s * 0.13, 0.12, -7.9], [s * 0.13, 0.42, -7.98], 0.009, 0.009, 8)
-    })
-  }
-  // The bellows the stick comes out of.
-  B.move(0, 0.1, -6.98, () =>
-    B.turn('x', -90, () =>
-      B.with(S.rubber, () => B.lathe([[0.085, 0], [0.085, 0.02], [0.07, 0.035], [0.074, 0.05], [0.058, 0.065], [0.062, 0.08], [0.045, 0.095], [0.048, 0.108], [0.03, 0.12], [0, 0.12]], 20)),
-    ),
+  // The stick's boot, laced to the floor.
+  B.with(S.rubber, () =>
+    B.move(0, 0.09, -7.33, () => B.turn('x', -90, () => B.lathe([[0.082, 0], [0.078, 0.012], [0.056, 0.05], [0.05, 0.062], [0.034, 0.1], [0.03, 0.112], [0.0145, 0.152]], 18))),
   )
+  // Bare castings as wide as a boot, ribbed across, with two holes let
+  // through the web.
+  for (const s of [-1, 1])
+    B.move(s * 0.142, 0.27, -7.86, () =>
+      B.turn('x', -22, () => {
+        B.with({ ...S.metal, c: [0.3, 0.305, 0.31], rough: 0.5 }, () => {
+          B.box(0.118, 0.15, 0.008, 0.003)
+          for (let i = 0; i < 9; i++) if (i < 3 || i > 5) B.move(0, -0.064 + i * 0.016, 0.0055, () => B.box(0.108, 0.005, 0.004, 0.001))
+          B.move(0, 0.079, 0.008, () => B.box(0.118, 0.012, 0.02, 0.003))
+        })
+        B.with(S.rubber, () => {
+          for (const k of [-1, 1]) B.move(k * 0.027, 0, 0.0045, () => B.slab(0.036, 0.03, 0.0006, 0.0002))
+        })
+        B.with(S.darkMetal, () => B.rod([0, 0.05, -0.006], [0, 0.22, -0.05], 0.009, 0.009, 8))
+      }),
+    )
 }
 
 /* ------------------------------------------------------------------ *
@@ -704,88 +1018,35 @@ function pedals(B) {
 
 const GRIP = { c: [0.016, 0.0165, 0.018], rough: 0.52, metal: 0, kind: KIND.PLASTIC }
 
-/** One throttle: `s` is -1 for the left engine, 1 for the right. */
-export function buildThrottle(B, s) {
-  B.with(S.metal, () => B.sweep([[0, 0, 0], [0, 0.05, -0.002], [0, 0.092, -0.004]], [[-0.004, -0.012], [0.004, -0.012], [0.004, 0.012], [-0.004, 0.012]], { up: [0, 0, 1] }))
-  // The grip is a fist-sized casting; the two halves nest against each other.
-  B.with(GRIP, () => {
-    const pts = [[0, 0.082, 0.004], [0, 0.1, 0], [0, 0.12, -0.006], [0, 0.142, -0.012], [0, 0.156, -0.018]]
-    const sec = Array.from({ length: 14 }, (_, i) => {
-      const a = (i / 14) * Math.PI * 2
-      const x = Math.cos(a)
-      const y = Math.sin(a)
-      return [Math.sign(x) * Math.pow(Math.abs(x), 0.6) * 0.0215, Math.sign(y) * Math.pow(Math.abs(y), 0.75) * 0.034]
-    })
-    B.sweep(pts, sec, { up: [0, 0, 1], scale: (t) => 0.8 + 0.22 * Math.sin(Math.min(t * 1.25, 1) * Math.PI * 0.62) })
-    if (s > 0) {
-      // Speedbrake, mic and exterior-lights switches live on the right one.
-      B.move(-0.012, 0.139, -0.047, () => B.box(0.02, 0.026, 0.014, 0.003))
-    } else {
-      B.move(0.0, 0.16, 0.0, () => B.box(0.018, 0.012, 0.03, 0.004))
-    }
-  })
-  B.with(S.darkMetal, () => {
-    if (s < 0) {
-      B.rod([-0.022, 0.128, 0.004], [-0.028, 0.128, 0.004], 0.006, 0.006, 10)
-      B.rod([-0.022, 0.112, -0.012], [-0.027, 0.112, -0.012], 0.005, 0.005, 10)
-      B.rod([-0.022, 0.136, -0.018], [-0.03, 0.138, -0.018], 0.004, 0.0052, 10)
-    } else {
-      B.rod([0, 0.158, 0.004], [0, 0.163, 0.006], 0.0075, 0.006, 10)
-    }
-  })
-}
-
-/** The wheel-shaped knob that is the shape it is so you can find it by feel. */
+/**
+ * The landing gear handle: a lever as long as a hand with a white knob you can
+ * find without looking. Built about its pivot, behind the panel, so it swings
+ * in its slot.
+ */
 export function buildGearHandle(B) {
-  B.with(S.metal, () => B.rod([0, 0, -0.01], [0, 0, 0.05], 0.0065, 0.0055, 10))
-  B.move(0, 0, 0.056, () =>
-    B.turn('y', 90, () => {
-      B.with(S.rubber, () =>
-        B.move(0, 0, -0.0095, () =>
-          B.lathe([[0.012, 0], [0.0195, 0], [0.0235, 0.0035], [0.0245, 0.0095], [0.0235, 0.0155], [0.0195, 0.019], [0.012, 0.019]], 24),
-        ),
-      )
-      // A clear hub with a red lamp in it: lit while the wheels are on their way.
-      B.live(LIVE.LAMP, ID.L_GEAR, 9, [0, 0, 0], false, () =>
-        B.with({ c: [0.42, 0.03, 0.02], rough: 0.2, metal: 0, kind: KIND.FACE }, () =>
-          B.move(0, 0, -0.011, () => B.lathe([[0, 0], [0.0125, 0], [0.0125, 0.022], [0, 0.022]], 18)),
-        ),
-      )
-    }),
+  B.with(S.metal, () => {
+    B.rod([0, 0, 0], [0, 0, 0.062], 0.0075, 0.0072, 10)
+    B.lathe([[0.0088, 0.058], [0.0088, 0.072], [0.0072, 0.076], [0.0072, 0.108], [0, 0.108]], 12)
+  })
+  B.with({ c: [0.66, 0.65, 0.61], rough: 0.4, metal: 0, kind: KIND.PLASTIC }, () =>
+    B.move(0, 0, 0.1, () => B.lathe([[0.007, 0], [0.0135, 0.004], [0.0165, 0.013], [0.0168, 0.028], [0.015, 0.038], [0.0095, 0.0445], [0.0034, 0.0455]], 16)),
   )
+  B.with(S.rubber, () => B.move(0, 0, 0.1452, () => B.disc(0.0036, 0, null, 8)))
 }
 
-/** The hook handle: a stick with a hook-shaped grip, yellow and black. */
+/** The hook handle: a flat bar with a drooping grip on the end, like the point of a hook. */
 export function buildHookHandle(B) {
-  B.with(S.metal, () => B.rod([0, 0, -0.01], [0, 0, 0.045], 0.0065, 0.0055, 10))
-  const pts = Array.from({ length: 12 }, (_, i) => {
-    const t = i / 11
-    const a = lerp(-0.4, 3.6, t)
-    return [Math.sin(a) * 0.016, -Math.cos(a) * 0.016 + 0.004, 0.052]
-  })
-  for (let i = 0; i < 11; i++)
-    B.with((i >> 1) % 2 ? S.black : S.yellow, () => B.sweep([pts[i], pts[i + 1]], round(0.0068, 8), { up: [0, 0, 1] }))
-  B.with(S.yellow, () => B.rod([0, 0.004, 0.03], [0, 0.004, 0.055], 0.0085, 0.0085, 10))
-}
-
-/** The flap lever, with the airfoil-shaped knob. */
-export function buildFlapLever(B) {
-  B.with(S.metal, () => B.rod([0, -0.02, 0], [0, 0.056, 0], 0.0048, 0.0045, 8))
-  B.with(GRIP, () => {
-    const sec = Array.from({ length: 14 }, (_, i) => {
-      const t = (i / 14) * Math.PI * 2
-      const x = Math.cos(t)
-      return [Math.sin(t) * 0.0075 * (0.55 + 0.45 * x), x * 0.021]
+  const HOOK = { c: [0.3, 0.31, 0.32], rough: 0.46, metal: 0, kind: KIND.PAINT }
+  B.with(HOOK, () => {
+    B.move(0, 0, 0.055, () => B.box(0.0125, 0.017, 0.11, 0.002))
+    const sec = Array.from({ length: 12 }, (_, i) => {
+      const t = (i / 12) * Math.PI * 2
+      return [Math.cos(t) * 0.0115, Math.sin(t) * 0.0095]
     })
-    B.sweep([[-0.017, 0.064, 0], [0.017, 0.064, 0]], sec.map(([a, b]) => [b, a]), { up: [0, 1, 0] })
+    B.sweep([[0, 0.017, 0.106], [0, 0.012, 0.114], [0, -0.004, 0.119], [0, -0.024, 0.118], [0, -0.034, 0.112]], sec, {
+      up: [0, 0, 1], scale: (t) => 0.62 + 0.42 * Math.sin(Math.min(t * 1.15 + 0.12, 1) * Math.PI),
+    })
   })
-  B.with(S.print, () => B.with({ c: [0.7, 0.7, 0.66] }, () => B.move(0, 0.0718, -0.005, () => B.turn('x', -90, () => B.card(0, 0, 0, 0.022, 0.0025, null)))))
-}
-
-/** The emergency wing-sweep handle: a T-bar under a clear guard. */
-export function buildSweepLever(B) {
-  B.with(S.metal, () => B.rod([0, -0.02, 0], [0, 0.04, 0], 0.005, 0.0045, 8))
-  B.with(S.red, () => B.rod([-0.016, 0.046, 0], [0.016, 0.046, 0], 0.0075, 0.0075, 12))
 }
 
 /** The control stick, built up from its pivot on the floor. */
@@ -812,10 +1073,36 @@ export function buildStick(B) {
     B.move(0.004, 0.306, 0.0, () => B.turn('x', -90, () => B.lathe([[0.012, -0.004], [0.031, -0.003], [0.033, 0], [0.031, 0.003], [0.015, 0.006], [0, 0.006]], 20)))
     B.move(0, 0.405, -0.043, () => B.turn('x', 22, () => B.box(0.013, 0.034, 0.01, 0.003)))
   })
-  // Trim hat, bomb button, nosewheel steering, weapon selector.
-  B.with(S.darkMetal, () => {
-    B.move(0.0, 0.4315, -0.012, () => B.turn('x', -72, () => B.lathe([[0.0062, 0], [0.0062, 0.004], [0.0085, 0.006], [0.0085, 0.009], [0.006, 0.011], [0, 0.0105]], 12)))
-    B.move(-0.021, 0.405, 0.004, () => B.turn('y', -50, () => B.lathe([[0.0052, 0], [0.0052, 0.006], [0, 0.007]], 10)))
+  // Weapon selector: a drum on the left of the head with a red button in its rim.
+  B.with(GRIP, () => {
+    B.rod([-0.008, 0.417, -0.014], [-0.036, 0.417, -0.014], 0.0172, 0.0172, 18)
+    B.rod([-0.036, 0.417, -0.014], [-0.0375, 0.417, -0.014], 0.0172, 0.0155, 18)
   })
-  B.with(S.red, () => B.move(0.0165, 0.424, 0.0, () => B.turn('x', -40, () => B.lathe([[0.0055, 0], [0.0055, 0.006], [0.004, 0.0075], [0, 0.0078]], 12))))
+  B.with(S.red, () => B.move(-0.026, 0.417, 0.0025, () => B.lathe([[0.0056, 0], [0.0056, 0.003], [0.0042, 0.0062], [0, 0.0075]], 12)))
+  // Trim hat: a ribbed rubber cone, with a pip you can feel for.
+  B.move(0.004, 0.431, -0.013, () =>
+    B.turn('x', -62, () => {
+      B.with(S.rubber, () => B.lathe([[0.0125, -0.003], [0.0125, 0.002], [0.0112, 0.0035], [0.0108, 0.006], [0.0092, 0.0066], [0.0088, 0.009], [0.0068, 0.0096], [0.0062, 0.0118], [0, 0.0125]], 14))
+      B.with({ c: [0.35, 0.42, 0.03], rough: 0.5 }, () => B.disc(0.0024, 0.0128, null, 8))
+    }),
+  )
+  // Bomb button, out on the right.
+  B.with(S.red, () => B.move(0.0215, 0.425, -0.006, () => B.turn('x', -40, () => B.lathe([[0.0062, 0], [0.0062, 0.007], [0.005, 0.0088], [0, 0.009]], 12))))
+  // The plate under the thumb: the direct lift wheel turns in the top of it,
+  // and the white button below is what engages it.
+  B.move(-0.0105, 0.366, 0.0195, () =>
+    B.turn('y', -14, () => {
+      B.with(S.black, () => B.box(0.022, 0.04, 0.007, 0.0015))
+      B.with({ c: [0.6, 0.6, 0.57], rough: 0.45, metal: 0, kind: KIND.PLASTIC }, () =>
+        B.move(0, -0.006, 0.003, () => B.lathe([[0.0044, 0], [0.0044, 0.0065], [0.0036, 0.0075], [0, 0.0075]], 12)),
+      )
+      B.with(S.darkMetal, () => {
+        for (const x of [-0.0085, 0.0085]) for (const y of [-0.0165, 0.0]) B.move(x, y, 0.0034, () => rivet(B, 0.0014))
+      })
+    }),
+  )
+  // Nosewheel steering and autopilot reference, low on the front, and the
+  // paddle that throws everything automatic off.
+  B.with(S.red, () => B.rod([-0.004, 0.335, 0.017], [-0.006, 0.335, 0.026], 0.0042, 0.004, 10))
+  B.with(S.darkMetal, () => B.move(0, 0.328, -0.028, () => B.turn('x', 14, () => B.box(0.011, 0.034, 0.004, 0.0012))))
 }

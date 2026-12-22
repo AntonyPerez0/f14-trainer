@@ -17,6 +17,8 @@ export const S = {
   white: { c: [1, 1, 1], rough: 0.62, metal: 0, kind: KIND.PAINT },
   grey: { c: [0.062, 0.07, 0.078], rough: 0.6, metal: 0, kind: KIND.PAINT },
   greyLight: { c: [0.13, 0.142, 0.15], rough: 0.58, metal: 0, kind: KIND.PAINT },
+  /** The front office itself: everything not black in there is this. */
+  light: { c: [0.36, 0.375, 0.38], rough: 0.6, metal: 0, kind: KIND.PAINT },
   frame: { c: [0.082, 0.09, 0.097], rough: 0.56, metal: 0, kind: KIND.PAINT },
   black: { c: [0.02, 0.021, 0.023], rough: 0.5, metal: 0, kind: KIND.PAINT },
   crackle: { c: [0.026, 0.027, 0.029], rough: 0.62, metal: 0, kind: KIND.CRACKLE },
@@ -98,7 +100,7 @@ export class Panel {
           const dy = mid[1] - a[1]
           return [a[0] + Math.sign(dx) * 5, a[1] + Math.sign(dy) * 5]
         }
-        const n = l > 150 ? 2 : l > 90 ? 1 : 0
+        const n = o.screws === 'corners' ? 0 : l > 150 ? 2 : l > 90 ? 1 : 0
         const [a, b] = [inset(p), inset(q)]
         for (let k = 0; k <= n; k++) this.screw(a[0] + ((b[0] - a[0]) * k) / (n + 1), a[1] + ((b[1] - a[1]) * k) / (n + 1))
       })
@@ -209,10 +211,13 @@ export class Panel {
     this.art((p) => p.shade(x, y, Math.max(w, h) * 0.85, 0.5))
     return this.make((B, L, uv) => {
       void uv
-      const cap = this.kit.A.piece(w - 1, h - 1, (p) => {
+      // A lit lamp is multiplied up a hundredfold, and so is whatever bleeds in
+      // from the next thing on the sheet: its print runs on past what is shown.
+      const over = o.lamp ? 2 : 0
+      const cap = this.kit.A.piece(w - 1.2 + over * 2, h - 1.2 + over * 2, (p) => {
         // A lamp that is off has to look off: dark ink on a darker cap, and
         // all of its brightness left for when it means something.
-        p.fill(o.lamp ? '#070707' : (o.bg ?? '#121314'))
+        p.fill(o.lamp ? '#020202' : (o.bg ?? '#121314'))
         p.text(label, 0, 0, mm, o.lamp ? unlit(o.ink ?? DIM) : (o.ink ?? DIM), 'center', 700)
       }, this.o.density * 1.15)
       B.move(x, y, 0, () => {
@@ -220,7 +225,9 @@ export class Panel {
         B.with(S.black, () => B.move(0, 0, 1.5, () => B.slab(w, h, 2.6, 0.5)))
       })
       const G = o.lamp ? L : B
-      const put = () => G.with(S.print, () => G.card(x, y, 4.2, w - 1.2, h - 1.2, cap.rect))
+      const [u0, v0, u1, v1] = cap.rect
+      const [du, dv] = [((u1 - u0) * over) / (w - 1.2 + over * 2), ((v1 - v0) * over) / (h - 1.2 + over * 2)]
+      const put = () => G.with(S.print, () => G.card(x, y, 4.2, w - 1.2, h - 1.2, [u0 + du, v0 + dv, u1 - du, v1 - dv]))
       if (o.lamp) L.live(LIVE.LAMP, o.lamp, (o.gain ?? 7) * 7, [0, 0, 0], false, put)
       else put()
     })

@@ -89,6 +89,12 @@ const RESETS = [
   { bind: 'restart', short: 'RESTART' },
 ]
 
+/**
+ * The one control that is on the glass and not in the drawer, because it is used
+ * several times a pass. In the corner opposite CONTROLS and the same size as it.
+ */
+const GLANCE = { bind: 'glance', short: 'GAUGES' }
+
 export class TouchControls {
   /**
    * @param {HTMLElement} container
@@ -177,6 +183,14 @@ export class TouchControls {
       if (e.detail === 0) this.setOpen(!this.root.classList.contains('open'))
     })
     this.root.appendChild(this.toggle)
+
+    this.glance = document.createElement('button')
+    this.glance.id = 'touchglance'
+    this.glance.type = 'button'
+    this.glance.textContent = GLANCE.short
+    this._bindButton(this.glance, () => GLANCE.bind)
+    this.keys[GLANCE.bind] = this.glance
+    this.root.appendChild(this.glance)
 
     container.appendChild(this.root)
     this._onResize = () => this._fit()
@@ -446,6 +460,6 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"]/g, (c) => `&${{ '&': 'amp', '<': 'lt', '>': 'gt', '"': 'quot' }[c]};`)
 }
 
-/** Exported so a test can check every button names a real binding. */
+/** The drawer. Exported so a test can check every button names a real binding. */
 export const TOUCH_BINDS = [...VIEWS, ...SYSTEM, ...PAD, ...HELD, ...RESETS].map((i) => i.bind)
-export { PAD, HELD, VIEWS }
+export { PAD, HELD, VIEWS, GLANCE }

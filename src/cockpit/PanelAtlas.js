@@ -33,7 +33,8 @@ export class PanelAtlas {
     this.ctx.fillRect(0, 0, size, size)
     /** Pixels per millimetre at density 1. */
     this.k = (size / 2048) * 1.82
-    this._shelves = []
+    /** The top edge of what is used so far, as level steps [x, y, width]. */
+    this._sky = [[0, 0, size]]
     this._top = 0
     this.rand = seeded(20)
 
@@ -48,27 +49,37 @@ export class PanelAtlas {
     this.texture.anisotropy = anisotropy
   }
 
+  /**
+   * Room for a piece, as near the top of the sheet as it will go: the pieces are
+   * anything from a digit to a whole instrument panel, and shelves waste half.
+   */
   _place(w, h) {
     // Padding, so that a mip level does not smear one panel into the next.
     const W = Math.ceil(w) + 6
     const H = Math.ceil(h) + 6
+    const sky = this._sky
     let best = null
-    for (const s of this._shelves) {
-      if (s.h >= H && s.x + W <= this.size && (!best || s.h < best.h)) best = s
+    for (let i = 0; i < sky.length; i++) {
+      const x = sky[i][0]
+      if (x + W > this.size) break
+      let y = 0
+      for (let j = i; j < sky.length && sky[j][0] < x + W; j++) y = Math.max(y, sky[j][1])
+      if (y + H <= this.size && (!best || y < best.y)) best = { x, y }
     }
-    if (!best || best.h > H * 1.7) {
-      if (this._top + H <= this.size) {
-        best = { x: 0, y: this._top, h: H }
-        this._top += H
-        this._shelves.push(best)
-      } else if (!best) {
-        console.warn('[cockpit] panel atlas is full')
-        return { x: 0, y: 0 }
-      }
+    if (!best) {
+      console.warn('[cockpit] panel atlas is full')
+      return { x: 0, y: 0 }
     }
-    const at = { x: best.x + 3, y: best.y + 3 }
-    best.x += W
-    return at
+    const { x, y } = best
+    const next = []
+    for (const [a, b, c] of sky) {
+      if (a < x) next.push([a, b, Math.min(c, x - a)])
+      if (a <= x && a + c > x) next.push([x, y + H, W])
+      if (a + c > x + W) next.push([Math.max(a, x + W), b, a + c - Math.max(a, x + W)])
+    }
+    this._sky = next
+    this._top = Math.max(this._top, y + H)
+    return { x: x + 3, y: y + 3 }
   }
 
   /**
@@ -218,6 +229,28 @@ export class Pen {
     return this
   }
 
+  /**
+   * The same for a thing with an outline: a narrow dark edge that follows it.
+   * A round shadow wide enough to reach a square case's corners runs into the
+   * next instrument's, and between them they turn a light panel to soot.
+   */
+  halo(pts, reach, a = 0.5) {
+    const g = this.g
+    g.save()
+    g.translate(0, reach * 0.22)
+    g.lineJoin = 'round'
+    g.beginPath()
+    pts.forEach(([x, y], i) => (i ? g.lineTo(x, -y) : g.moveTo(x, -y)))
+    g.closePath()
+    const n = 6
+    g.strokeStyle = `rgba(0,0,0,${1 - (1 - a) ** (1 / n)})`
+    for (let i = 1; i <= n; i++) {
+      g.lineWidth = (2 * reach * i * i) / (n * n)
+      g.stroke()
+    }
+    g.restore()
+    return this
+  }
   /** The dark that gathers round anything that stands up from a panel. */
   shade(x, y, r, a = 0.55, sx = 1, sy = 1) {
     const g = this.g
@@ -277,6 +310,78 @@ export class Pen {
       g.fillRect(-w / 2, -h / 2, w, h)
     }
     g.restore()
+    return this
+  }
+
+  /** Yellow and black: a border `w` wide round a convex outline, or all of it. */
+  hazard(pts, { w = 0, pitch = 7, a = '#d9a514', b = '#131313', inner = '#17181a' } = {}) {
+    const g = this.g
+    const trace = (q) => {
+      g.beginPath()
+      q.forEach(([x, y], i) => (i ? g.lineTo(x, -y) : g.moveTo(x, -y)))
+      g.closePath()
+    }
+    g.save()
+    trace(pts)
+    g.clip()
+    g.fillStyle = a
+    g.fillRect(-300, -300, 600, 600)
+    g.strokeStyle = b
+    g.lineWidth = pitch * 0.42
+    g.beginPath()
+    const [cx, cy] = pts[0]
+    for (let i = -40; i <= 40; i++) {
+      g.moveTo(cx + i * pitch - 200, -cy + 200)
+      g.lineTo(cx + i * pitch + 200, -cy - 200)
+    }
+    g.stroke()
+    if (w) {
+      // The middle is whatever is further than `w` inside every edge.
+      const n = pts.length
+      const area = pts.reduce((s, p, i) => s + p[0] * pts[(i + 1) % n][1] - p[1] * pts[(i + 1) % n][0], 0)
+      const k = Math.sign(area)
+      const e = pts.map((p, i) => {
+        const q = pts[(i + 1) % n]
+        const l = Math.hypot(q[0] - p[0], q[1] - p[1])
+        const nx = (-(q[1] - p[1]) / l) * k
+        const ny = ((q[0] - p[0]) / l) * k
+        return [nx, ny, nx * p[0] + ny * p[1] + w]
+      })
+      g.fillStyle = inner
+      trace(e.map((f, i) => {
+        const h = e[(i + n - 1) % n]
+        const d = h[0] * f[1] - h[1] * f[0]
+        return [(h[2] * f[1] - h[1] * f[2]) / d, (h[0] * f[2] - h[2] * f[0]) / d]
+      }))
+      g.fill()
+    }
+    g.restore()
+    return this
+  }
+
+  /** Seven-segment figures, the unlit segments just visible behind them. */
+  seven(str, x, y, h, on, off) {
+    const w = h * 0.52
+    const step = h * 0.86
+    const SEG = [[0, 1, 1, 1], [1, 1, 1, 0], [1, 0, 1, -1], [0, -1, 1, -1], [0, 0, 0, -1], [0, 1, 0, 0], [0, 0, 1, 0]]
+    const LIT = { 0: 63, 1: 6, 2: 91, 3: 79, 4: 102, 5: 109, 6: 125, 7: 7, 8: 127, 9: 111, ' ': 0 }
+    const cells = [...str].filter((c) => c !== '.')
+    let k = 0
+    for (const c of str) {
+      const x0 = x + (k - (cells.length - 1) / 2) * step - w / 2
+      if (c === '.') {
+        this.circle(x0 - (step - w) / 2, y - h / 2, h * 0.055, on)
+        continue
+      }
+      k++
+      SEG.forEach(([a, b, d, e], i) => {
+        const q = 0.06
+        const lit = LIT[c] & (1 << i)
+        const px = (v) => x0 + (a === d ? v : v ? 1 - q * 1.4 : q * 1.4) * w
+        const py = (v, s) => y + (v * h) / 2 + (b === e ? 0 : s * q * h * 0.6)
+        this.line(px(a), py(b, -1), px(d), py(e, 1), lit ? on : off, h * 0.11)
+      })
+    }
     return this
   }
 

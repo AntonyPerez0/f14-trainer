@@ -8,7 +8,7 @@ import { fmt, pad } from '../util/units.js'
  * worth saying what it is trying to do. Three questions, answered at all
  * times, without anyone having to look for them:
  *
- *   WHAT DO I PRESS?   one key, enormous, in the middle of the bottom edge
+ *   WHAT DO I PRESS?   one key, on the brightest thing on the screen
  *   WHY?               one sentence under it, in words rather than jargon
  *   WHAT IS NEXT?      the following step, dimmer, so nothing is a surprise
  *
@@ -84,8 +84,10 @@ export class Guidance {
     }
 
     // Out of the way until asked for, on a window too small to have the list,
-    // the checklist and the card all at once. The heading stays, saying how.
-    if (window.innerWidth < 1200 || window.innerHeight < 720) this.toggleHelp()
+    // the checklist and the card all at once. The heading stays, saying how. In
+    // the cockpit the three share one column, and the stylesheet opens the list
+    // over the other two at the same height.
+    if (window.innerWidth < 1200 || window.innerHeight < 860) this.toggleHelp()
 
     this._phaseSig = ''
     this._checklistSig = ''
@@ -141,15 +143,31 @@ export class Guidance {
     if (this.el.pauseBar) this.el.pauseBar.hidden = !on
   }
 
+  /** In the cockpit the stylesheet keeps everything off the glass and the gauges. */
+  setView(cockpit) {
+    document.body.classList.toggle('cockpit', cockpit)
+  }
+
+  /** Eyes on the dials, when even the strip along the top is in the way. */
+  setGlance(on) {
+    document.body.classList.toggle('glancing', on)
+  }
+
   /**
    * Creative Commons attribution for the aircraft model. Licence condition.
    *
-   * Written everywhere there is a place for it: the corner on a desktop, and
-   * the controls drawer and the debrief on a phone, which has no free corner.
+   * On screen the whole time: in full in the corner until there has been time to
+   * read it, and after that as small print. The controls drawer and the debrief,
+   * which can cover it, carry their own.
    */
   setCredit(text) {
     for (const el of document.querySelectorAll('#credits, .credit')) el.textContent = text ?? ''
     this.el.credits?.classList.toggle('show', !!text)
+    this.el.credits?.classList.remove('small')
+    clearTimeout(this._creditTimer)
+    // A small window has nowhere to put the full one that is not in the way.
+    const readFor = window.innerWidth < 1200 || window.innerHeight < 700 ? 0 : 12000
+    this._creditTimer = setTimeout(() => this.el.credits?.classList.add('small'), readFor)
   }
 
   /** Something wrong that is still wrong. Stays until it is cleared. */
@@ -177,8 +195,10 @@ export class Guidance {
    */
   update(g, state) {
     this._phases(g)
-    this._checklist(g)
+    // The card first: in the cockpit the checklist has what the card leaves, and
+    // it can only scroll to the right line once it knows how tall it is.
     this._card(g)
+    this._checklist(g)
     this._strip(state, g)
 
     this.el.holdbar?.classList.toggle('show', !!g.overdue)

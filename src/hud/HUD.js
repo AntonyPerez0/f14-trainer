@@ -1,51 +1,44 @@
 import * as THREE from 'three'
 
-import { HUD_GLASS_CENTRE } from '../cockpit/pitLayout.js'
+import { aoaLamps } from '../cockpit/indexer.js'
+import { radarAltFt } from '../cockpit/instruments.js'
+import { openingPoints } from '../cockpit/pitLayout.js'
+import { coamingRim } from '../cockpit/shell.js'
 import { AIRCRAFT, CARRIER, PATTERN } from '../config/constants.js'
 import { DEG, clamp, pad, wrapDeg360 } from '../util/units.js'
 import {
-  combinerOnScreen,
-  combinerRect,
-  hudRadiusPx,
-  layoutBox,
-  roundedRectPath,
+  HUD_DEPRESSION_DEG, HUD_FIELD_DEG, LDG, PITCH_LINES, bracketY, fitting, headingBand, headingMarks, outside, pxPerDeg,
+  raltY, vsiY,
 } from './combiner.js'
+import { strokeText, strokeWidth } from './strokeFont.js'
 
 /**
  * Head-up display, drawn on a 2D canvas over the WebGL view.
  *
- * Canvas rather than WebGL because HUD symbology is thin bright strokes and
- * crisp text — precisely what a 2D context is good at and what a 3D renderer
- * has to fight for. The one thing that genuinely needs 3D is the velocity
- * vector and the pitch ladder, and those are handled by projecting world-space
- * directions through the same camera, so they stay conformal: the flight path
- * marker sits on the point the aircraft is actually going to.
+ * Canvas rather than WebGL because HUD symbology is thin bright strokes, which
+ * is precisely what a 2D context is good at and what a 3D renderer has to fight
+ * for. What needs 3D is where the glass is and where the velocity vector goes,
+ * and those are directions put through the same camera as the world.
  *
- * The approach block (ball, lineup, closure, indexer) only appears with the
- * gear down. Above the pattern it would be noise.
+ * In the cockpit this is the F-14B's own display in LDG, which is the button a
+ * Tomcat pilot presses at marshal and leaves in until he is on deck: see
+ * combiner.js for the format, and for what is not in it. It is trimmed by the
+ * projector's field, by the frame of the windscreen it is thrown on, and by the
+ * coaming you look over to see it.
  *
- * WHAT IS ON THE GLASS AND WHAT IS NOT
- * In the cockpit the flight symbology is confined to the COMBINER — a twenty
- * degree circle fixed to the aeroplane, see combiner.js — because that is what
- * a HUD is, and drawing it edge to edge instead quietly removes the one skill
- * it exists to build. Everything else stays where it is:
- *
- *   The AoA indexer is not HUD symbology. It is a separate three-lamp unit on
- *   the canopy bow, up and left of the glass, and putting it inside the HUD
- *   would be inventing an instrument the aeroplane does not have.
- *
- *   The engineering readouts and the ball repeater are trainer aids and say so.
- *   They live at the edges of the screen where a kneeboard and the lens would
- *   be, rather than pretending to be part of the aircraft.
- *
- * Outside the cockpit there is no glass to be inside, so the same symbology is
- * laid out across the screen as the data overlay it then is.
+ * What else is in here is the trainer's and not the aeroplane's. Outside the
+ * cockpit there is no windscreen, so the numbers are laid across the picture as
+ * the data overlay they then are, with the indexer beside them. And the ball is
+ * repeated at the edge of the screen, labelled as what it is.
  */
 
 const GREEN = '#3dff9a'
 const AMBER = '#ffb02e'
 const RED = '#ff4d4d'
 const DIM = 'rgba(61,255,154,0.72)'
+/** The HUD's own light, and the edge that keeps it readable on a white cloud. */
+const BEAM = '#7dffb0'
+const EDGE = 'rgba(0,26,14,0.55)'
 
 export class HUD {
   constructor(container) {
@@ -121,10 +114,8 @@ export class HUD {
     g.textBaseline = 'middle'
 
     if (cockpit) {
-      this._combiner(g, camera, state)
+      this._windscreen(g, camera, state)
     } else {
-      // No glass to be inside: the same symbology, laid out across the screen
-      // as the data overlay it is in an external view.
       // Not on a small screen, where THE JET already gives the numbers and the
       // boxes landed underneath it.
       if (!this._compact) {
@@ -138,9 +129,9 @@ export class HUD {
     // pattern cue was a third copy of the current step, painted across the phase
     // strip, and the engineering readouts were a second copy of THE JET, painted
     // underneath the key list and the model credit. What survives is what only
-    // this canvas has: the combiner, the AoA indexer and the ball.
+    // this canvas has: the HUD, the AoA indexer and the ball.
     if (state.gearNorm > 0.5) {
-      // Not in the cockpit, which has the real unit on its bow.
+      // Not in the cockpit, which has the real unit on its windscreen frame.
       if (!state.weightOnWheels && !cockpit) this._indexer(g, state)
       if (approach) this._approachBlock(g, approach)
     }
@@ -148,273 +139,279 @@ export class HUD {
 
   /* ------------------------------------------------------------------ */
 
-  /**
-   * Draw the flight symbology onto the combiner glass.
-   *
-   * The glass is fixed to the AEROPLANE, not to the screen, so its centre is
-   * wherever the aircraft's boresight happens to project. Turn your head and
-   * the whole HUD slides across the windscreen and off it, which is what a
-   * collimated display bolted to an airframe does.
-   */
-  _combiner(g, camera, state) {
-    const bore = this._projectDir(camera, state.forward)
-    if (!bore.visible) return
-
-    const rect = combinerRect(hudRadiusPx(camera.fov, this.h))
-    // The glass hangs BELOW the boresight — see HUD_BORESIGHT_BIAS. Symbology
-    // painted on the plate is laid out about this centre; conformal symbology
-    // stays where the world puts it.
-    //
-    // The plate is half a metre from the pilot's eyes, not at infinity, so it is
-    // projected as the piece of glass it is: raise the seat and the glass goes
-    // down the screen while the symbology on it stays on the horizon.
-    const glass = this._glassCentre(camera, state)
-    const cx = glass ? glass.x : bore.x
-    const cy = glass ? glass.y : bore.y + rect.centreDy
-    if (!combinerOnScreen(cx, cy, rect, this.w, this.h)) return
-
-    g.save()
-    // Everything from here is trimmed by the edge of the glass. This is what
-    // turns a full-screen overlay into a HUD.
-    roundedRectPath(g, cx, cy, rect.halfW, rect.halfH, rect.corner)
-    g.clip()
-
-    // Conformal symbology stays in SCREEN space. The pitch ladder and the
-    // flight path marker have to sit on the real horizon and the real point the
-    // aeroplane is going to — that is the whole point of them — so they are
-    // projected through the camera exactly as before and merely trimmed.
-    const box = layoutBox(rect)
-    const scale = clamp(box.h / 380, 0.8, 1)
-    // The bars AND THEIR LABELS have to stop inboard of the airspeed and
-    // altitude — the label is what actually collides, and it hangs a dozen
-    // pixels further out than the bar it belongs to. A rectangular glass is
-    // wider than the circle was, so there is room for a wider ladder than the
-    // 2.4 degrees the circle allowed. The horizon is drawn wide regardless and
-    // runs off both edges, which is correct: the horizon does not stop at the
-    // HUD.
-    // The heading scale owns the top of the glass, so the ladder is kept out
-    // of it. Without this the fifteen degree bar and its labels land straight
-    // on the heading tape — real HUDs draw the ladder in a limited vertical
-    // window around the boresight for exactly this reason, rather than running
-    // it into the other symbology.
-    g.save()
-    g.beginPath()
-    g.rect(cx - rect.halfW, cy - rect.halfH * 0.6, rect.halfW * 2, rect.halfH * 1.6)
-    g.clip()
-    this._pitchLadder(g, camera, state, 3.2, Math.min(46, rect.halfW * 0.35))
-    g.restore()
-    this._velocityVector(g, camera, state, { cx, cy, ...rect, scale })
-
-    // Fixed symbology is painted ON the glass, so it scales with the glass.
-    this._tapes(g, state, {
-      cx,
-      cy,
-      w: box.w,
-      h: box.h,
-      onGlass: true,
-      // On a phone the glass is 160 px across and the two value boxes are half
-      // of that each, so the frame cut the first digit off the airspeed. THE
-      // JET has both numbers whole; half a number is worse than none.
-      headingOnly: rect.halfW < 90,
-    })
-
-    g.restore()
-
-    // The bezel. Faint, because on a real combiner you are looking at the frame
-    // of a piece of glass a foot from your face and it is nearly invisible
-    // against the outside world — but it is the cue that says the symbology has
-    // an edge, which is the thing being taught.
-    g.save()
-    g.strokeStyle = 'rgba(61,255,154,0.13)'
-    g.lineWidth = 1
-    roundedRectPath(g, cx, cy, rect.halfW, rect.halfH, rect.corner)
-    g.stroke()
-    g.restore()
+  /** Where a direction fixed in the aeroplane is on screen, degrees right and up. */
+  _projectBody(camera, state, azDeg, elDeg) {
+    const a = azDeg * DEG
+    const e = elDeg * DEG
+    const d = (this._d ??= new THREE.Vector3())
+    d.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)).applyQuaternion(state.quaternion)
+    return this._projectDir(camera, d)
   }
 
   /**
-   * @param {number} halfWidthDeg how wide the bars are drawn, in degrees of
-   *        yaw either side of the nose. Narrower on the glass, where a six
-   *        degree bar is wider than the combiner is and its labels land on top
-   *        of the airspeed.
+   * The symbology, on the flat pane of the windscreen.
+   *
+   * Everything is worked out in degrees from the aircraft symbol and put on
+   * screen through the two directions a degree right and a degree up of it, so
+   * it turns with your head, grows with the zoom and leaves the view with the
+   * windscreen when you look over your shoulder.
    */
-  _pitchLadder(g, camera, state, halfWidthDeg = 6, gapPx = 46) {
-    const hdg = state.headingDeg * DEG
-    const north = -Math.cos(hdg)
-    const east = Math.sin(hdg)
-
-    const dirAt = (pitchDeg, yawOffsetDeg) => {
-      const h = hdg + yawOffsetDeg * DEG
-      const p = pitchDeg * DEG
-      return new THREE.Vector3(
-        Math.cos(p) * Math.sin(h),
-        Math.sin(p),
-        -Math.cos(p) * Math.cos(h),
-      )
-    }
+  _windscreen(g, camera, state) {
+    if (!state.quaternion || !state.position) return
+    const o = this._projectBody(camera, state, 0, -HUD_DEPRESSION_DEG)
+    if (!o.visible) return
+    // Past here the whole field is off the edge of the picture, and a little
+    // further round the arithmetic below starts drawing it on the side windows.
+    const off = Math.acos(clamp(this._d.dot(camera.getWorldDirection(this._f ??= new THREE.Vector3())), -1, 1))
+    const corner = Math.atan(Math.tan((camera.fov * DEG) / 2) * Math.hypot(1, this.w / this.h))
+    if (off > corner + (HUD_FIELD_DEG / 2 + 1) * DEG) return
+    const r = this._projectBody(camera, state, 1, -HUD_DEPRESSION_DEG)
+    const t = this._projectBody(camera, state, 0, 1 - HUD_DEPRESSION_DEG)
+    const [rx, ry, tx, ty] = [r.x - o.x, r.y - o.y, t.x - o.x, t.y - o.y]
+    const reach = Math.hypot(rx, ry) * HUD_FIELD_DEG * 0.7
+    if (o.x < -reach || o.x > this.w + reach || o.y < -reach || o.y > this.h + reach) return
+    const at = (x, y) => [o.x + x * rx + y * tx, o.y + x * ry + y * ty]
 
     g.save()
-    for (let pitch = -40; pitch <= 40; pitch += 5) {
-      // The horizon is always drawn wide and always runs off both edges of the
-      // glass, whatever the ladder bars are doing. It carries no label to
-      // collide with anything, and a horizon that stopped short of the edge
-      // would read as a ladder bar rather than as the horizon.
-      const wide = pitch === 0 ? 14 : halfWidthDeg
-      const a = this._projectDir(camera, dirAt(pitch, -wide))
-      const b = this._projectDir(camera, dirAt(pitch, wide))
-      if (!a.visible || !b.visible) continue
-      if (
-        Math.max(a.y, b.y) < -this.h * 0.4 ||
-        Math.min(a.y, b.y) > this.h * 1.4
-      ) {
-        continue
-      }
-
-      g.strokeStyle = pitch === 0 ? GREEN : DIM
-      g.lineWidth = pitch === 0 ? 2 : 1.4
-      g.setLineDash(pitch < 0 ? [7, 6] : [])
-
-      if (pitch === 0) {
-        // Horizon with a gap in the middle for the flight path marker.
-        // Cut ALONG the line: cut across the screen instead, the two halves
-        // part company as soon as there is any bank on.
-        const mid = this._projectDir(camera, dirAt(0, 0))
-        const L = Math.hypot(b.x - a.x, b.y - a.y) || 1
-        const ux = ((b.x - a.x) / L) * gapPx
-        const uy = ((b.y - a.y) / L) * gapPx
-        g.beginPath()
-        g.moveTo(a.x, a.y)
-        g.lineTo(mid.x - ux, mid.y - uy)
-        g.moveTo(mid.x + ux, mid.y + uy)
-        g.lineTo(b.x, b.y)
-        g.stroke()
-      } else {
-        g.beginPath()
-        g.moveTo(a.x, a.y)
-        g.lineTo(b.x, b.y)
-        g.stroke()
-
-        g.setLineDash([])
-        g.fillStyle = DIM
-        g.textAlign = 'right'
-        g.fillText(String(Math.abs(pitch)), a.x - 6, a.y)
-        g.textAlign = 'left'
-        g.fillText(String(Math.abs(pitch)), b.x + 6, b.y)
-      }
+    // The projector's field first, then the hole in the frame, then whatever
+    // of that is behind the coaming. None of them is drawn: what they are is
+    // where the symbols stop.
+    g.beginPath()
+    for (let i = 0; i <= 40; i++) {
+      const a = (i / 40) * Math.PI * 2
+      g.lineTo(...at((Math.cos(a) * HUD_FIELD_DEG) / 2, (Math.sin(a) * HUD_FIELD_DEG) / 2))
     }
-    g.setLineDash([])
-    g.restore()
+    g.clip()
+    this._clipToOpening(g, camera, state)
+    this._clipToCoaming(g, camera, state)
 
-    // Suppress unused-variable lint noise while keeping the intent readable.
-    void north
-    void east
+    const ppd = pxPerDeg(camera.fov, this.h)
+    const fit = fitting(ppd)
+    g.lineCap = 'round'
+    g.lineJoin = 'round'
+    this._landing(at, camera, state, { ...fit, ppd })
+    this._strike(g, fit.linePx)
+    g.restore()
+  }
+
+  /** Trim to the rounded opening, wherever the real piece of metal is. */
+  _clipToOpening(g, camera, state) {
+    this._rim ??= openingPoints(40)
+    const p = (this._q ??= new THREE.Vector3())
+    g.beginPath()
+    for (const q of this._rim) {
+      p.set(...q).applyQuaternion(state.quaternion).add(state.position).applyMatrix4(camera.matrixWorldInverse)
+      // Looking so far round that some of it is behind you: the field alone
+      // will do, because there is a canopy bow in the way by then.
+      if (p.z > -0.05) return
+      p.applyMatrix4(camera.projectionMatrix)
+      g.lineTo((p.x * 0.5 + 0.5) * this.w, (-p.y * 0.5 + 0.5) * this.h)
+    }
+    g.clip()
   }
 
   /**
-   * The flight path marker: where the aeroplane is actually going.
+   * Trim to what the pilot can see over the glareshield.
    *
-   * @param {{cx:number,cy:number,r:number,scale:number}|null} glass when the
-   *        symbology is on a combiner, the marker is CAGED to its edge rather
-   *        than allowed off it — a real HUD parks the marker against the side
-   *        of the glass and leaves it there, because a flight path you cannot
-   *        see is worse than one pinned where you last had it.
+   * The pane goes on down behind it, so with the seat run to the bottom the
+   * velocity vector used to be drawn across the switches of the weapons panel.
+   * Measured from where the eye is this frame, because the seat moves and so
+   * does a head.
    */
-  _velocityVector(g, camera, state, glass = null) {
-    const speed = state.velocity.length()
-    if (speed < 4) return
+  _clipToCoaming(g, camera, state) {
+    const p = (this._q ??= new THREE.Vector3())
+    const back = (this._back ??= new THREE.Quaternion()).copy(state.quaternion).invert()
+    p.copy(camera.position).sub(state.position).applyQuaternion(back)
+    // Only when it has moved, and then by more than anybody could see.
+    const was = (this._rimEye ??= new THREE.Vector3(1e9, 0, 0))
+    if (was.distanceToSquared(p) > 1e-8) {
+      was.copy(p)
+      this._coaming = coamingRim(p)
+    }
+    const rim = this._coaming
+    const path = []
+    const add = (u, v) => {
+      p.set(u, v, -1).applyQuaternion(state.quaternion).transformDirection(camera.matrixWorldInverse)
+      if (p.z > -0.05) return false
+      p.applyMatrix4(camera.projectionMatrix)
+      path.push([(p.x * 0.5 + 0.5) * this.w, (-p.y * 0.5 + 0.5) * this.h])
+      return true
+    }
+    // Along the top of it, and back round well above the pane.
+    for (const [u, v] of rim) if (!add(u, v)) return
+    if (!add(rim[rim.length - 1][0], 0.55) || !add(rim[0][0], 0.55)) return
+    g.beginPath()
+    for (const q of path) g.lineTo(...q)
+    g.clip()
+  }
 
-    const dir = state.velocity.clone().normalize()
-    const p = this._projectDir(camera, dir)
-    if (!p.visible) return
-
-    const k = glass?.scale ?? 1
-    const s = (n) => n * k
-    let x
-    let y
-    let caged = false
-    if (glass) {
-      // Caged to the glass, which is a rectangle — so the limit is per axis.
-      // Caging radially, as the circular version did, parked the marker short
-      // of the frame everywhere except dead abeam and dead above.
-      const m = s(24)
-      x = clamp(p.x, glass.cx - glass.halfW + m, glass.cx + glass.halfW - m)
-      y = clamp(p.y, glass.cy - glass.halfH + m, glass.cy + glass.halfH - m)
-      // AND SAY SO. On speed the Tomcat carries 7.8 degrees of pitch on a 3.5
-      // degree flight path, so the flight path marker sits eleven degrees below
-      // the nose — off the bottom of a 17.8 degree combiner however it is
-      // aimed. That is a real property of the aeroplane and the reason an F-14
-      // approach is flown on the indexer and the ball. What the display owes
-      // the pilot is not to lie about it: a marker silently parked against the
-      // frame still reads as "this is where you are going", which is the one
-      // thing it is no longer telling you.
-      caged = Math.abs(x - p.x) > 0.5 || Math.abs(y - p.y) > 0.5
-    } else {
-      x = clamp(p.x, 20, this.w - 20)
-      y = clamp(p.y, 20, this.h - 20)
+  /**
+   * The landing format, as strokes and dots in screen pixels.
+   *
+   * The scales, the figures and the aircraft symbol are fixed on the glass. The
+   * pitch lines move past the symbol a degree for a degree and turn about it.
+   * The velocity vector is laid on the world.
+   */
+  _landing(at, camera, state, { spread, digitPx, smallPx, headingY, ppd }) {
+    const lines = (this._lines = [])
+    const dots = (this._dots = [])
+    const line = (...xy) => {
+      const pts = []
+      for (let i = 0; i < xy.length; i += 2) pts.push(...at(xy[i], xy[i + 1]))
+      lines.push(pts)
+    }
+    const K = spread
+    const fixed = (...xy) => line(...xy.map((v) => v * K))
+    const dot = (x, y) => dots.push(at(x * K, y * K))
+    // Text by height in pixels, about a point already in degrees.
+    const text = (s, x, y, px, align = 0, turn = 0) => {
+      const c = Math.cos(turn)
+      const q = Math.sin(turn)
+      const h = px / ppd
+      let pts = null
+      strokeText(s, 0, 0, h, (a, b, start) => {
+        if (start) lines.push((pts = []))
+        pts.push(...at(x + a * c - b * q, y + a * q + b * c))
+      }, align)
     }
 
-    g.strokeStyle = GREEN
-    g.lineWidth = 2
-    // Dashed when caged: the same symbol, drawn so you can tell at a glance
-    // that it is at a limit rather than at a position.
-    g.setLineDash(caged ? [s(4), s(4)] : [])
-    g.beginPath()
-    g.arc(x, y, s(9), 0, Math.PI * 2)
-    g.moveTo(x - s(9), y)
-    g.lineTo(x - s(22), y)
-    g.moveTo(x + s(9), y)
-    g.lineTo(x + s(22), y)
-    g.moveTo(x, y - s(9))
-    g.lineTo(x, y - s(18))
-    g.stroke()
-    g.setLineDash([])
+    // ---- magnetic heading --------------------------------------------------
+    const H = LDG.heading
+    for (const m of headingMarks(state.headingDeg)) {
+      if (m.deg % 10) dot(m.x, H.y)
+      else fixed(m.x, H.y - 0.2, m.x, H.y + 0.2)
+      if (m.label) text(m.label, m.x * K, headingY, digitPx)
+    }
+    fixed(-0.27, H.caretY - 0.5, 0, H.caretY, 0.27, H.caretY - 0.5)
 
-    // On-speed AoA bracket. When the flight path marker sits inside the
-    // bracket you are on speed — the same cue as the indexer, without having
-    // to look away from the deck.
-    if (state.gearNorm > 0.5) {
-      const err = state.aoaUnits - AIRCRAFT.ONSPEED_AOA_UNITS
-      const inBand = Math.abs(err) <= AIRCRAFT.AOA_DONUT_BAND
-      g.strokeStyle = inBand ? GREEN : Math.abs(err) < AIRCRAFT.AOA_CHEVRON_BAND ? AMBER : RED
-      g.lineWidth = 2
-      const off = clamp(err * s(5), s(-34), s(34))
+    // ---- vertical speed, thousands of feet a minute -------------------------
+    const V = LDG.vsi
+    for (let i = 0; i < V.dots; i++) dot(V.x, vsiY((i - (V.dots - 1) / 2) * V.stepFpm))
+    for (const k of [1, 0, -1]) text(k > 0 ? '+1' : String(k), (V.labelX + 0.35) * K, vsiY(k * 1000) * K, digitPx, 1)
+    const vy = vsiY(state.vsFpm ?? 0)
+    fixed(V.x + 0.85, vy + 0.27, V.x + 0.35, vy, V.x + 0.85, vy - 0.27)
+
+    // ---- radar altitude, thousands of feet ----------------------------------
+    const A = LDG.ralt
+    for (let i = 0; i < A.dots; i++) dot(A.x, raltY(i * A.stepFt))
+    text('1', (A.labelX - 0.3) * K, raltY(1000) * K, digitPx, -1)
+    text('0', (A.labelX - 0.3) * K, raltY(0) * K, digitPx, -1)
+    const ay = raltY(radarAltFt(state))
+    fixed(A.x - 0.85, ay + 0.27, A.x - 0.35, ay, A.x - 0.85, ay - 0.27)
+
+    // ---- the aeroplane -------------------------------------------------------
+    const S = LDG.symbol
+    for (const s of [-1, 1]) line(s * S.outer, 0, s * S.inner, 0, s * S.inner, -S.leg)
+    dots.push(at(0, 0))
+
+    // ---- pitch lines ---------------------------------------------------------
+    // Bank to the right and the world leans to the left.
+    const roll = (state.rollDeg ?? 0) * DEG
+    const c = Math.cos(roll)
+    const q = Math.sin(roll)
+    const turned = (x, y) => [x * c - y * q, x * q + y * c]
+    const L = LDG.line
+    const [band, caret] = headingBand({ spread, digitPx, smallPx, headingY }, ppd)
+    for (const p of PITCH_LINES) {
+      const y = p - (state.pitchDeg ?? 0)
+      if (Math.abs(y) > HUD_FIELD_DEG / 2) continue
+      for (const s of [-1, 1]) {
+        // Below the horizon each side is three dashes.
+        const span = L.outer - L.inner
+        const parts = p < 0 ? [[0, 0.22], [0.39, 0.61], [0.78, 1]] : [[0, 1]]
+        const tip = turned(s * L.outer, y)
+        for (const [a, b] of parts) {
+          const from = turned(s * (L.inner + a * span), y)
+          const to = turned(s * (L.inner + b * span), y)
+          const part = (f, t, k) => [f[0] + (t[0] - f[0]) * k, f[1] + (t[1] - f[1]) * k]
+          for (const [j, k] of outside(from, to, band)) {
+            const [f, t] = [part(from, to, j), part(from, to, k)]
+            for (const [m, n] of outside(f, t, caret)) line(...part(f, t, m), ...part(f, t, n))
+          }
+        }
+        if (!p) continue
+        // Its figures, under the end of it. They go when the end does, or a
+        // number would be left hanging under nothing.
+        const label = p > 0 ? `+${p}` : String(p)
+        const tall = smallPx / ppd
+        const [tx, ty] = turned(s * L.outer, y - 0.18 - tall / 2)
+        const hw = (strokeWidth(label) * tall) / 2
+        const ex = Math.abs(c) * hw + (Math.abs(q) * tall) / 2
+        const ey = Math.abs(q) * hw + (Math.abs(c) * tall) / 2
+        const within = (x0, y0, x, y1) => x + x0 > band[0] && x - x0 < band[2] && y1 + y0 > band[1] && y1 - y0 < band[3]
+        if (!within(0, 0, ...tip) && !within(ex, ey, tx, ty)) text(label, tx, ty, smallPx, 0, roll)
+      }
+    }
+
+    // ---- angle of attack: only with the wheels down ---------------------------
+    if (state.gearNorm > 0.98) {
+      const E = LDG.bracket
+      const y = bracketY(state.aoaUnits, AIRCRAFT.ONSPEED_AOA_UNITS)
+      line(E.x + E.arm, y + E.half, E.x, y + E.half, E.x, y - E.half, E.x + E.arm, y - E.half)
+      line(E.x, y, E.x + E.arm * 0.8, y)
+    }
+
+    // ---- where you are going --------------------------------------------------
+    if (state.velocity.length() < 4) return
+    const w = this._projectDir(camera, (this._vel ??= new THREE.Vector3()).copy(state.velocity).normalize())
+    if (!w.visible) return
+    const M = LDG.vector
+    const [ax, ay0] = at(0, 0)
+    const put = (...xy) => {
+      const pts = []
+      for (let i = 0; i < xy.length; i += 2) {
+        const [x, y] = at(xy[i], xy[i + 1])
+        pts.push(w.x + x - ax, w.y + y - ay0)
+      }
+      lines.push(pts)
+    }
+    const ring = []
+    for (let i = 0; i <= 16; i++) ring.push(Math.cos((i / 8) * Math.PI) * M.r, Math.sin((i / 8) * Math.PI) * M.r)
+    put(...ring)
+    put(-M.wing, 0, -M.r, 0)
+    put(M.r, 0, M.wing, 0)
+    put(0, M.r, 0, M.tail)
+  }
+
+  /** Everything in one pass of the beam, over one pass of its dark edge. */
+  _strike(g, width) {
+    const run = (style, w) => {
+      g.strokeStyle = style
+      g.lineWidth = w
       g.beginPath()
-      g.moveTo(x - s(30), y - s(14) + off)
-      g.lineTo(x - s(30), y + s(14) + off)
-      g.moveTo(x - s(30), y - s(14) + off)
-      g.lineTo(x - s(22), y - s(14) + off)
-      g.moveTo(x - s(30), y + s(14) + off)
-      g.lineTo(x - s(22), y + s(14) + off)
+      for (const p of this._lines) {
+        g.moveTo(p[0], p[1])
+        for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1])
+      }
+      g.stroke()
+      g.lineWidth = w + width * 0.7
+      g.beginPath()
+      for (const [x, y] of this._dots) {
+        g.moveTo(x, y)
+        g.lineTo(x + 0.01, y)
+      }
       g.stroke()
     }
+    run(EDGE, width + 2.2)
+    run(BEAM, width)
   }
 
   /**
    * Airspeed, altitude and heading, laid out inside a box.
    *
-   * The box is the whole screen in an external view and the combiner glass in
-   * the cockpit — a twenty degree circle roughly a quarter the height of the
-   * window. Everything is therefore expressed as a fraction of the box rather
-   * than of the screen, and the type scales with it, or the labels come out
-   * bigger than the instrument they belong to.
+   * The data overlay of the outside views, and nothing to do with the
+   * aeroplane's own HUD, which has neither airspeed nor altitude on it.
    */
   _tapes(g, state, box) {
     const { cx, cy, w, h } = box
     const offset = box.offset ?? w * 0.28
     const tapeH = Math.min(h * 0.46, 340)
-    // Type has to shrink with the glass, but not as far as it first did.
-    //
-    // HUD characters are about a thirtieth of the combiner's diameter — that is
-    // what makes them legible at a glance while your attention is out at the
-    // ramp — so on a 400 px circle they want to be around 13 px, not 8. Clamped
-    // at the bottom for legibility and at the top so the external view does not
-    // get billboard lettering.
     const scale = clamp(h / 380, 0.8, 1)
     const px = (n) => `600 ${(n * scale).toFixed(1)}px ui-monospace, monospace`
     g.font = px(13)
 
     // ---- airspeed, left --------------------------------------------------
-    if (!box.headingOnly) this._tape(g, {
+    this._tape(g, {
       x: cx - offset,
       y: cy,
       h: tapeH,
@@ -423,43 +420,31 @@ export class HUD {
       majorStep: 50,
       perUnit: tapeH / 160,
       align: 'right',
-      label: box.onGlass ? null : 'KIAS',
+      label: 'KIAS',
       scale,
     })
 
     // ---- altitude, right -------------------------------------------------
-    if (!box.headingOnly) this._tape(g, {
+    this._tape(g, {
       x: cx + offset,
       y: cy,
       h: tapeH,
       value: state.altFt,
       step: 100,
       majorStep: 500,
-      // 1,600 ft across the tape, not 2,400. On a combiner a quarter the
-      // height of the window, 2,400 ft put the five-hundred-foot labels
-      // twenty-two pixels apart and they ran into each other. Eight hundred
-      // feet either side is more than a CASE 1 pattern ever needs.
+      // Eight hundred feet either side is more than a CASE 1 pattern needs.
       perUnit: tapeH / 1600,
       align: 'left',
-      label: box.onGlass ? null : 'FT MSL',
+      label: 'FT MSL',
       scale,
     })
 
     // ---- heading, top ----------------------------------------------------
     const hdg = wrapDeg360(state.headingDeg)
-    // Eighteen degrees either side, not sixty.
-    //
-    // Sixty was survivable across a whole window and unreadable on the glass:
-    // twenty-five ticks and a dozen two-digit labels crammed into ninety pixels,
-    // which rendered as a single grey smear. A real HUD heading scale shows
-    // fifteen or twenty degrees either side of the nose, for exactly this
-    // reason — the glass is small and the tape has to be legible at a glance.
+    // Eighteen degrees either side, so that the labels have room.
     const spanDeg = 18
     const tapeW = w * 0.52
     const pxPerDeg = tapeW / (spanDeg * 2)
-    // Relative to the box, not pinned near the top of the window: on the glass
-    // the heading tape sits just under the upper edge, and an absolute 46 px
-    // floor put it outside a combiner only 250 px across.
     const topY = cy - h * 0.40
 
     g.save()
@@ -499,8 +484,6 @@ export class HUD {
   _tape(g, o) {
     const { x, y, h, value, step, majorStep, perUnit, align, label } = o
     const half = h / 2
-    // Every fixed dimension in here is in "screen pixels at full size", so one
-    // multiplier carries the whole tape onto a combiner a quarter the height.
     const k = o.scale ?? 1
     const s = (n) => n * k
 
@@ -529,10 +512,7 @@ export class HUD {
       }
       g.stroke()
       // The readout window blanks the scale behind it, the way a real tape
-      // does. Without this the value box lands on top of two or three tick
-      // labels — invisible on a full-screen layout where the ticks are a
-      // hundred pixels apart, and unreadable on a combiner where they are
-      // thirty.
+      // does. Without this the value box lands on top of a tick label.
       const behindBox = Math.abs(ty - y) < s(16)
       // And a label whose centre is outside the window is not drawn at all,
       // rather than drawn and sliced in half by the clip. A tape ending in a
@@ -549,9 +529,6 @@ export class HUD {
     g.strokeStyle = GREEN
     g.fillStyle = 'rgba(4,10,12,0.88)'
     g.lineWidth = 1.6
-    // 52, not 66. On the glass the tape sits about sixty pixels from centre, so
-    // a sixty-six pixel readout window reaches all the way in to the flight
-    // path marker. Four digits of altitude still fit.
     const bw = s(52)
     const bx = align === 'right' ? x - bw - s(2) : x + s(2)
     g.beginPath()
@@ -560,31 +537,14 @@ export class HUD {
     g.stroke()
     g.fillStyle = GREEN
     g.textAlign = 'center'
-    // 14, not 16. HUD characters are all one size — that is what makes the
-    // display readable at a glance — and on a combiner a quarter the height of
-    // the window a 16 px numeral is a twentieth of the whole instrument.
     g.font = `700 ${s(14).toFixed(1)}px ui-monospace, monospace`
     g.fillText(String(Math.round(value)), bx + bw / 2, y)
-    // Unit labels only in the external view. On the glass there is no room —
-    // they land in the heading tape — and no need: a real HUD does not caption
-    // its airspeed "KIAS", because the pilot knows what the left number is.
     if (label) {
       g.font = `600 ${s(11).toFixed(1)}px ui-monospace, monospace`
       g.fillStyle = DIM
       g.fillText(label, bx + bw / 2, y - half - s(14))
     }
     g.font = `600 ${s(13).toFixed(1)}px ui-monospace, monospace`
-  }
-
-  /** Where the middle of the combiner glass is on screen, or null behind you. */
-  _glassCentre(camera, state) {
-    if (!state.position || !state.quaternion) return null
-    const p = (this._glassAt ??= new THREE.Vector3())
-    p.set(...HUD_GLASS_CENTRE).applyQuaternion(state.quaternion).add(state.position)
-    p.applyMatrix4(camera.matrixWorldInverse)
-    if (p.z > -0.05) return null
-    p.applyMatrix4(camera.projectionMatrix)
-    return { x: (p.x * 0.5 + 0.5) * this.w, y: (-p.y * 0.5 + 0.5) * this.h }
   }
 
   /** How far out the external tapes go: clear of the panels either side. */
@@ -595,35 +555,33 @@ export class HUD {
   /**
    * The three angle-of-attack lamps, for the views from outside.
    *
-   * NOT HUD symbology. On an F-14 the approach indexer is a separate unit on
-   * the canopy bow, up and to the LEFT of the combiner, so that it is in the
-   * corner of your eye while you look through the glass at the ball. The
-   * cockpit has one, in cockpit/instruments.js.
+   * On an F-14 the indexer is a separate unit on the left leg of the windscreen
+   * frame, in the corner of your eye while you look past it at the ball. The
+   * cockpit has that one; this copy keeps the same thresholds.
    */
   _indexer(g, state) {
     // Outboard of the airspeed tape. On a small screen there is no tape to sit
     // beside, so it goes by the ball.
     const x = this._compact ? panelEdges().left + 132 : this.w / 2 - this._tapeOffset() + 34
     const y = this._compact ? this.h - 160 : this.h / 2
-    const err = state.aoaUnits - AIRCRAFT.ONSPEED_AOA_UNITS
-    const onSpeed = Math.abs(err) <= AIRCRAFT.AOA_DONUT_BAND
+    const lamps = aoaLamps(state.aoaUnits)
 
     // Each chevron points the way the nose has to go. Slow is the top lamp,
     // pointing down; fast is the bottom one, pointing up.
     g.lineWidth = 2.4
-    g.strokeStyle = err > AIRCRAFT.AOA_DONUT_BAND * 0.6 ? '#22ff55' : 'rgba(34,255,85,0.15)'
+    g.strokeStyle = lamps.slow ? '#22ff55' : 'rgba(34,255,85,0.15)'
     g.beginPath()
     g.moveTo(x - 9, y - 30)
     g.lineTo(x, y - 20)
     g.lineTo(x + 9, y - 30)
     g.stroke()
 
-    g.strokeStyle = onSpeed ? AMBER : 'rgba(255,176,46,0.15)'
+    g.strokeStyle = lamps.on ? AMBER : 'rgba(255,176,46,0.15)'
     g.beginPath()
     g.arc(x, y, 9, 0, Math.PI * 2)
     g.stroke()
 
-    g.strokeStyle = err < -AIRCRAFT.AOA_DONUT_BAND * 0.6 ? RED : 'rgba(255,59,48,0.15)'
+    g.strokeStyle = lamps.fast ? RED : 'rgba(255,59,48,0.15)'
     g.beginPath()
     g.moveTo(x - 9, y + 30)
     g.lineTo(x, y + 20)
@@ -654,6 +612,10 @@ export class HUD {
     const y = this._compact ? this.h - h - 98 : Math.max(this.h / 2 - h / 2, edge.below + 12)
 
     g.save()
+    // Look round at the ship and the windscreen slides in under here. The box is
+    // the trainer's and lies on top of the picture, so the symbols stop at it.
+    const hook = a.rangeToRampFt > 0 && a.rangeToRampFt < 900
+    g.clearRect(x, y, w, h + (hook ? 24 : 0))
     g.fillStyle = 'rgba(4,10,12,0.55)'
     g.strokeStyle = 'rgba(61,255,154,0.35)'
     g.lineWidth = 1
@@ -723,7 +685,7 @@ export class HUD {
 
     // Hook-to-ramp clearance in the last few hundred feet: the number that
     // decides between a 3 wire and a ramp strike.
-    if (a.rangeToRampFt > 0 && a.rangeToRampFt < 900) {
+    if (hook) {
       const clearance = a.deck.z - AIRCRAFT.HOOK_TO_EYE_FT
       g.textAlign = 'center'
       g.font = '700 13px ui-monospace, monospace'
