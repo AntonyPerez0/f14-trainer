@@ -175,6 +175,19 @@ export class RailsFlight {
 
     this._syncState(0)
     this._updateNav(0)
+
+    // Start the groove already coming down it. From a standing start the
+    // feed-forward took a second or two to notice the deck was closing, so the
+    // drill opened with the ball floating high for no reason of yours.
+    if (leg.glideslope) {
+      const deck = this.carrier.deckHeadingDeg
+      const along = (kts, hdg) => kts * KT_TO_FPS * Math.cos(deltaDeg(hdg, deck) * DEG)
+      this._closureFps =
+        along(this.ktas, this.headingDeg) - along(this.carrier.speedKts, this.carrier.headingDeg)
+      this.vsFpm = -this._closureFps * Math.tan(CARRIER.GLIDESLOPE_DEG * DEG) * 60
+      this._wantedFpm = this.vsFpm
+      this._vsControl = this.vsFpm
+    }
   }
 
   /** Where each leg begins, in the ship's frame. */

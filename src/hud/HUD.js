@@ -93,8 +93,6 @@ export class HUD {
    * @param {THREE.Camera} ctx.camera
    * @param {boolean} ctx.cockpit
    * @param {object|null} ctx.approach
-   * @param {object} ctx.pattern
-   * @param {object} ctx.systems
    */
   draw(ctx) {
     const g = this.ctx
@@ -102,7 +100,10 @@ export class HUD {
     g.clearRect(0, 0, this.w, this.h)
     if (!this.enabled) return
 
-    const { state, camera, cockpit, approach, systems } = ctx
+    const { state, camera, cockpit, approach } = ctx
+    // Too small a window for the desktop arrangement. The same two numbers as
+    // the stylesheet's small-screen query.
+    this._compact = this.w <= 900 || this.h <= 560
     this._glass = null
 
     // Vector3.project() reads camera.matrixWorldInverse, which is normally
@@ -124,31 +125,24 @@ export class HUD {
     } else {
       // No glass to be inside: the same symbology, laid out across the screen
       // as the data overlay it is in an external view.
-      this._tapes(g, state, { cx: this.w / 2, cy: this.h / 2, w: this.w, h: this.h })
+      // Not on a small screen, where THE JET already gives the numbers and the
+      // boxes landed underneath it.
+      if (!this._compact) {
+        this._tapes(g, state, {
+          cx: this.w / 2, cy: this.h / 2, w: this.w, h: this.h, offset: this._tapeOffset(),
+        })
+      }
     }
 
-    // COMPACT: on a device with on-screen controls, most of this canvas is a
-    // second copy of something the DOM panels already say, competing for a
-    // screen that has a third of the room.
-    //
-    // The pattern cue is the third statement of the current step — the phase
-    // strip, the card and the primary button all carry it — and it was drawn
-    // straight across the phase strip. The engineering readouts and the
-    // configuration flags are the jet strip, which is laid out to fit and this
-    // is not: they ran under the primary button and the CONTROLS handle.
-    //
-    // What survives is what is NOT duplicated: the combiner, the AoA indexer
-    // and the ball. Those are instruments, not captions.
-    this._compact = !!ctx.compact
-    if (!this._compact) this._readouts(g, state, systems)
-
+    // What is NOT drawn here any more is anything a DOM panel already says. The
+    // pattern cue was a third copy of the current step, painted across the phase
+    // strip, and the engineering readouts were a second copy of THE JET, painted
+    // underneath the key list and the model credit. What survives is what only
+    // this canvas has: the combiner, the AoA indexer and the ball.
     if (state.gearNorm > 0.5) {
-      this._indexer(g, state, cockpit)
-      if (approach) this._approachBlock(g, approach, state)
+      if (!state.weightOnWheels) this._indexer(g, state, cockpit)
+      if (approach) this._approachBlock(g, approach)
     }
-
-    if (!this._compact) this._patternCue(g, ctx.pattern)
-
   }
 
   /* ------------------------------------------------------------------ */
@@ -208,7 +202,17 @@ export class HUD {
     this._velocityVector(g, camera, state, { cx, cy, ...rect, scale })
 
     // Fixed symbology is painted ON the glass, so it scales with the glass.
-    this._tapes(g, state, { cx, cy, w: box.w, h: box.h, onGlass: true })
+    this._tapes(g, state, {
+      cx,
+      cy,
+      w: box.w,
+      h: box.h,
+      onGlass: true,
+      // On a phone the glass is 160 px across and the two value boxes are half
+      // of that each, so the frame cut the first digit off the airspeed. THE
+      // JET has both numbers whole; half a number is worse than none.
+      headingOnly: rect.halfW < 90,
+    })
 
     g.restore()
 
@@ -388,6 +392,7 @@ export class HUD {
    */
   _tapes(g, state, box) {
     const { cx, cy, w, h } = box
+    const offset = box.offset ?? w * 0.28
     const tapeH = Math.min(h * 0.46, 340)
     // Type has to shrink with the glass, but not as far as it first did.
     //
@@ -401,8 +406,8 @@ export class HUD {
     g.font = px(13)
 
     // ---- airspeed, left --------------------------------------------------
-    this._tape(g, {
-      x: cx - w * 0.28,
+    if (!box.headingOnly) this._tape(g, {
+      x: cx - offset,
       y: cy,
       h: tapeH,
       value: state.kcas,
@@ -415,8 +420,8 @@ export class HUD {
     })
 
     // ---- altitude, right -------------------------------------------------
-    this._tape(g, {
-      x: cx + w * 0.28,
+    if (!box.headingOnly) this._tape(g, {
+      x: cx + offset,
       y: cy,
       h: tapeH,
       value: state.altFt,
@@ -563,46 +568,6 @@ export class HUD {
     g.font = `600 ${s(13).toFixed(1)}px ui-monospace, monospace`
   }
 
-  _readouts(g, state, systems) {
-    const x = 22
-    let y = this.h - 150
-    g.textAlign = 'left'
-    g.fillStyle = GREEN
-    g.font = '600 12px ui-monospace, monospace'
-
-    const line = (text, color = GREEN) => {
-      g.fillStyle = color
-      g.fillText(text, x, y)
-      y += 17
-    }
-
-    line(`M ${state.mach.toFixed(2)}`)
-    line(`G ${state.nz.toFixed(1)}`)
-    line(`AOA ${state.aoaUnits.toFixed(1)}`)
-    line(`VS ${Math.round(state.vsFpm)}`)
-    line(`GS ${Math.round(state.groundspeedKts)}`)
-    line(`FUEL ${Math.round(state.fuelLbs)}`)
-    line(`GW ${Math.round(state.weightLbs)}`)
-
-    // Configuration strip, bottom right.
-    const rx = this.w - 22
-    let ry = this.h - 150
-    g.textAlign = 'right'
-    const flag = (text, on, color = GREEN) => {
-      g.fillStyle = on ? color : 'rgba(61,255,154,0.22)'
-      g.fillText(text, rx, ry)
-      ry += 17
-    }
-    flag('GEAR', state.gearNorm > 0.98)
-    flag('FLAPS', state.flapNorm > 0.9)
-    flag('HOOK', state.hookNorm > 0.9, AMBER)
-    flag('SPD BRK', state.speedbrakeNorm > 0.05, AMBER)
-    flag('DLC', state.dlcNorm > 0.05, AMBER)
-    flag('APC', !!systems?.apcEngaged)
-    flag(`SWEEP ${Math.round(state.sweepDeg)}`, true, systems?.sweepManual ? AMBER : GREEN)
-    flag('A/B', state.augmenting, RED)
-  }
-
   /**
    * The three indexer lamps.
    *
@@ -613,6 +578,11 @@ export class HUD {
    * twenty degree circle would be inventing an instrument the aeroplane does
    * not have, and crowding the one it does.
    */
+  /** How far out the external tapes go: clear of the panels either side. */
+  _tapeOffset() {
+    return Math.min(this.w * 0.28, this.w / 2 - (this.w < 1200 ? 250 : 340))
+  }
+
   _indexer(g, state, cockpit = false) {
     // Mounted RELATIVE TO THE GLASS, not at a fraction of the window.
     //
@@ -626,21 +596,27 @@ export class HUD {
     // In the external view it sits outboard of the airspeed tape, which moved
     // outboard itself when the layout was rebalanced for the glass — at the old
     // 0.30 the lamps ended up drawn straight through the airspeed readout.
-    const x = glass ? glass.cx - glass.halfW * 1.2 : this.w * 0.13
-    const y = glass ? glass.cy - glass.halfH * 0.78 : this.h / 2
+    // On a small screen there is no tape to sit beside, so it goes by the ball.
+    const x = glass
+      ? glass.cx - glass.halfW * 1.2
+      : this._compact ? panelEdges().left + 132 : this.w / 2 - this._tapeOffset() + 34
+    const y = glass
+      ? glass.cy - glass.halfH * 0.78
+      : this._compact ? this.h - 160 : this.h / 2
     // The lamps scale with the glass for the same reason the symbology does.
     const k = glass ? clamp(glass.halfH / 150, 0.72, 1.25) : 1
     const u = (n) => n * k
     const err = state.aoaUnits - AIRCRAFT.ONSPEED_AOA_UNITS
     const onSpeed = Math.abs(err) <= AIRCRAFT.AOA_DONUT_BAND
 
-    // Slow: chevron up, add power. Fast: chevron down.
+    // Each chevron points the way the nose has to go. Slow is the top lamp,
+    // pointing down; fast is the bottom one, pointing up.
     g.lineWidth = 2.4 * k
     g.strokeStyle = err > AIRCRAFT.AOA_DONUT_BAND * 0.6 ? '#22ff55' : 'rgba(34,255,85,0.15)'
     g.beginPath()
-    g.moveTo(x - u(9), y - u(20))
-    g.lineTo(x, y - u(30))
-    g.lineTo(x + u(9), y - u(20))
+    g.moveTo(x - u(9), y - u(30))
+    g.lineTo(x, y - u(20))
+    g.lineTo(x + u(9), y - u(30))
     g.stroke()
 
     g.strokeStyle = onSpeed ? AMBER : 'rgba(255,176,46,0.15)'
@@ -650,9 +626,9 @@ export class HUD {
 
     g.strokeStyle = err < -AIRCRAFT.AOA_DONUT_BAND * 0.6 ? RED : 'rgba(255,59,48,0.15)'
     g.beginPath()
-    g.moveTo(x - u(9), y + u(20))
-    g.lineTo(x, y + u(30))
-    g.lineTo(x + u(9), y + u(20))
+    g.moveTo(x - u(9), y + u(30))
+    g.lineTo(x, y + u(20))
+    g.lineTo(x + u(9), y + u(30))
     g.stroke()
   }
 
@@ -662,18 +638,21 @@ export class HUD {
    * resolution of a browser window is genuinely harder than it is from a
    * cockpit.
    */
-  _approachBlock(g, a, state) {
+  _approachBlock(g, a) {
     if (a.rangeToRampFt > 6000 || a.rangeToRampFt < -60) return
+    // Only from inside the lens's own cone. Range alone lit this up abeam the
+    // ship at the start of the turn, reading 864 FT TO RAMP a mile off to one
+    // side with a hundred degrees still to go.
+    if (Math.abs(a.lineupDeg) > 25) return
 
     const w = this._compact ? 108 : 130
     const h = this._compact ? 124 : 150
-    // Bottom LEFT when there are on-screen controls. Its usual home on the
-    // right is where the jet strip lives on a phone, and the two were drawn on
-    // top of each other; the left side below the checklist is the one part of a
-    // handset in landscape that nothing else wants.
-    const x = this._compact ? 14 : this.w - w - 24
-    const y = this._compact ? this.h - h - 74 : this.h / 2 - h / 2
-
+    // Under THE JET, or bottom left on a small screen, where the strip takes
+    // the whole right-hand edge. Placed off the panels themselves, so it cannot
+    // end up behind one again when somebody adds a row.
+    const edge = panelEdges()
+    const x = this._compact ? edge.left : this.w - w - (this.w - edge.right)
+    const y = this._compact ? this.h - h - 98 : Math.max(this.h / 2 - h / 2, edge.below + 12)
 
     g.save()
     g.fillStyle = 'rgba(4,10,12,0.55)'
@@ -748,25 +727,9 @@ export class HUD {
     if (a.rangeToRampFt > 0 && a.rangeToRampFt < 900) {
       const clearance = a.deck.z - AIRCRAFT.HOOK_TO_EYE_FT
       g.textAlign = 'center'
-      g.font = '700 15px ui-monospace, monospace'
+      g.font = '700 13px ui-monospace, monospace'
       g.fillStyle = clearance < 12 ? RED : clearance < 20 ? AMBER : GREEN
-      g.fillText(`HOOK ${Math.round(clearance)} FT`, this.w / 2, this.h - 44)
-    }
-    g.font = '600 13px ui-monospace, monospace'
-    void state
-  }
-
-  _patternCue(g, pattern) {
-    if (!pattern?.phaseLabel) return
-    g.textAlign = 'center'
-    g.font = '700 15px ui-monospace, monospace'
-    g.fillStyle = AMBER
-    g.fillText(pattern.phaseLabel, this.w / 2, Math.max(26, this.h * 0.055))
-
-    if (pattern.cue) {
-      g.font = '600 13px ui-monospace, monospace'
-      g.fillStyle = pattern.cueUrgent ? RED : '#ffe6a8'
-      g.fillText(pattern.cue, this.w / 2, Math.max(46, this.h * 0.055 + 20))
+      g.fillText(`HOOK ${Math.round(clearance)} FT`, x + w / 2, y + h + 14)
     }
     g.font = '600 13px ui-monospace, monospace'
   }
@@ -775,6 +738,26 @@ export class HUD {
     window.removeEventListener('resize', this._onResize)
     this.canvas.remove()
   }
+}
+
+/**
+ * Where the DOM panels leave off, in CSS pixels. Measured at most twice a
+ * second, because asking a browser for a rectangle every frame is not free.
+ */
+let edges = null
+let edgesAt = -Infinity
+function panelEdges() {
+  const now = performance.now()
+  if (edges && now - edgesAt < 500) return edges
+  edgesAt = now
+  const strip = document.getElementById('strip')?.getBoundingClientRect()
+  const list = document.getElementById('checklist')?.getBoundingClientRect()
+  edges = {
+    left: list?.width ? list.left : edges?.left ?? 14,
+    right: strip?.width ? strip.right : edges?.right ?? window.innerWidth - 12,
+    below: strip?.width ? strip.bottom : edges?.below ?? 0,
+  }
+  return edges
 }
 
 /** Re-exported so callers do not have to import constants just to tune the HUD. */

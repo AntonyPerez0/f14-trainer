@@ -222,6 +222,10 @@ export class SceneRoot {
       // procedural pit's lights ride along to make the interior readable.
       for (const light of this.cockpit.lights) light.visible = this.rig.isCockpit
     } else {
+      // The stand-in jet is solid, so from the pilot's seat its own fuselage was
+      // the whole view — no ship, no sea — until eight megabytes of model
+      // arrived, and for good if it never did.
+      if (!this.gltfAirframe) this.aircraft.setProceduralVisible(!this.rig.isCockpit)
       this.cockpit.group.visible = this.rig.isCockpit
       if (this.rig.isCockpit) this.cockpit.update(ctx)
     }

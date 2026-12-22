@@ -1,5 +1,6 @@
 import { BINDS } from './DcsKeymap.js'
-import { observedTouch } from '../util/device.js'
+import { THROTTLE_TRAVEL_S } from '../procedures/PilotControls.js'
+import { observedTouch, roomForDesktopPanels } from '../util/device.js'
 
 /**
  * On-screen controls, for the aeroplanes that are flown on a phone.
@@ -31,11 +32,23 @@ import { observedTouch } from '../util/device.js'
  * on the big button and on every key in the pad.
  */
 
-/** The pad, in the order a pilot works down it. Grouped as the chart groups. */
+/**
+ * The drawer is ONE grid, eight across and three down, and the order below is
+ * what makes it line up: a row of views and trainer controls, a row of the
+ * paired switches with each pair side by side, and a row of everything else
+ * with the two reset buttons parked at the far end, away from the throttles.
+ *
+ * Twenty-four buttons fill it exactly. Add or remove one and the last row goes
+ * ragged — scripts/test-touch.mjs checks the count for that reason.
+ */
+export const GRID_COLUMNS = 8
+
+/** Switches: one tap, one action. In the order a pilot works down the chart. */
 const PAD = [
   // `hook` is a toggle, not a pair — LCtrl+H both lowers and raises it, which
   // is what DCS does and therefore what this has to say.
   { bind: 'hook', short: 'HOOK' },
+  { bind: 'sas', short: 'SAS' },
   { bind: 'brakeOut', short: 'BOARDS\nOUT' },
   { bind: 'brakeIn', short: 'BOARDS\nIN' },
   { bind: 'gearDown', short: 'GEAR\nDOWN' },
@@ -44,7 +57,6 @@ const PAD = [
   { bind: 'flapsUp', short: 'FLAPS\nUP' },
   { bind: 'dlc', short: 'DLC' },
   { bind: 'autoThrottle', short: 'AUTO\nTHR' },
-  { bind: 'sas', short: 'SAS' },
   { bind: 'comms', short: 'CALL\nTHE BALL' },
 ]
 
@@ -64,6 +76,19 @@ const VIEWS = [
   { bind: 'view6', short: 'TWR' },
 ]
 
+/**
+ * The trainer's own commands. A phone has no R, C, P or Num 5, so without these
+ * the only way to fly a second pass was to reload the page.
+ */
+const SYSTEM = [
+  { bind: 'recentre', short: 'RE-\nCENTRE' },
+  { bind: 'pause', short: 'PAUSE' },
+]
+const RESETS = [
+  { bind: 'startGroove', short: 'START IN\nGROOVE' },
+  { bind: 'restart', short: 'RESTART' },
+]
+
 export class TouchControls {
   /**
    * @param {HTMLElement} container
@@ -75,6 +100,11 @@ export class TouchControls {
     this.onRelease = onRelease
     this.enabled = false
     this._currentBind = null
+    this._lit = {}
+    /** Bind id to how many fingers are on it, across every button that has it. */
+    this._holds = new Map()
+    /** Buttons with a finger on them, so they can all be let go at once. */
+    this._releases = new Set()
 
     this.root = document.createElement('div')
     this.root.id = 'touch'
@@ -86,7 +116,16 @@ export class TouchControls {
     this.primary.type = 'button'
     this.primary.innerHTML =
       '<span class="lbl">DO THIS</span><span class="ttl">—</span><span class="key">—</span>'
-    this._bindButton(this.primary, () => this._currentBind, false)
+    // A second tap that lands just as the step changes was aimed at the step
+    // before. Without this a double tap on HOOK DOWN also threw the SAS switch.
+    let lastTap = { bind: null, at: -Infinity }
+    this._bindButton(this.primary, () => {
+      const now = performance.now()
+      const bind = this._currentBind
+      if (bind !== lastTap.bind && now - lastTap.at < 300) return null
+      lastTap = { bind, at: now }
+      return bind
+    })
     this.root.appendChild(this.primary)
 
     // ---- the drawer -------------------------------------------------------
@@ -97,23 +136,22 @@ export class TouchControls {
     this.drawer = document.createElement('div')
     this.drawer.id = 'touchdrawer'
 
-    this.views = document.createElement('div')
-    this.views.id = 'touchviews'
-    for (const item of VIEWS) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'vbtn'
-      b.textContent = item.short
-      this._bindButton(b, () => item.bind, false)
-      this.views.appendChild(b)
-    }
-    this.drawer.appendChild(this.views)
-
     this.pad = document.createElement('div')
     this.pad.id = 'touchpad'
-    for (const item of PAD) this.pad.appendChild(this._makeKey(item, false))
-    for (const item of HELD) this.pad.appendChild(this._makeKey(item, true))
+    this.pad.style.setProperty('--cols', String(GRID_COLUMNS))
+    /** @type {Record<string, HTMLButtonElement>} */
+    this.keys = {}
+    for (const item of [...VIEWS, ...SYSTEM]) this.pad.appendChild(this._makeKey(item, 'sys'))
+    for (const item of [...PAD, ...HELD]) this.pad.appendChild(this._makeKey(item))
+    for (const item of RESETS) this.pad.appendChild(this._makeKey(item, 'sys'))
     this.drawer.appendChild(this.pad)
+
+    // The aircraft model's licence requires its author to be credited wherever
+    // it is shown, and the corner that credit sits in on a desktop is under the
+    // buttons here. Guidance.setCredit fills in every .credit there is.
+    const credit = document.createElement('div')
+    credit.className = 'credit'
+    this.drawer.appendChild(credit)
 
     this.root.appendChild(this.drawer)
 
@@ -125,29 +163,69 @@ export class TouchControls {
     this.toggle.id = 'touchtoggle'
     this.toggle.type = 'button'
     this.toggle.textContent = 'CONTROLS'
-    this.toggle.addEventListener('click', () => {
-      const open = this.root.classList.toggle('open')
-      this.toggle.classList.toggle('on', open)
-      // The reference panels step aside while the drawer is up. On a 390 px
-      // tall phone there is not room for both, and when you are reaching for a
-      // control you are not reading the checklist.
-      document.body.classList.toggle('padopen', open)
+    this.toggle.setAttribute('aria-expanded', 'false')
+    // On the pointer, like every other button here. A browser does not send a
+    // click for a second finger, so with a thumb on the throttle the drawer
+    // could not be opened or closed at all.
+    this.toggle.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.setOpen(!this.root.classList.contains('open'))
+    })
+    this.toggle.addEventListener('mousedown', (e) => e.preventDefault())
+    this.toggle.addEventListener('click', (e) => {
+      if (e.detail === 0) this.setOpen(!this.root.classList.contains('open'))
     })
     this.root.appendChild(this.toggle)
 
     container.appendChild(this.root)
+    this._onResize = () => this._fit()
+    globalThis.window?.addEventListener('resize', this._onResize)
   }
 
-  _makeKey({ bind, short }, held) {
+  setOpen(open) {
+    this.root.classList.toggle('open', open)
+    this.toggle.classList.toggle('on', open)
+    this.toggle.setAttribute('aria-expanded', String(open))
+    // The reference panels step aside while the drawer is up. On a 390 px
+    // tall phone there is not room for both, and when you are reaching for a
+    // control you are not reading the checklist.
+    document.body.classList.toggle('padopen', open)
+  }
+
+  /** Held commands with a finger on them right now. */
+  get heldBinds() {
+    return [...this._holds.keys()].filter((id) => BINDS[id]?.held)
+  }
+
+  /** Let go of everything. For when the screen has been taken away mid-press. */
+  releaseAll() {
+    for (const release of [...this._releases]) release()
+  }
+
+  _press(bind) {
+    this._holds.set(bind, (this._holds.get(bind) ?? 0) + 1)
+    this.onPress(bind)
+  }
+
+  _release(bind) {
+    const left = (this._holds.get(bind) ?? 0) - 1
+    if (left > 0) return void this._holds.set(bind, left)
+    this._holds.delete(bind)
+    this.onRelease(bind)
+  }
+
+  _makeKey({ bind, short }, extra = '') {
     const b = document.createElement('button')
     b.type = 'button'
-    b.className = held ? 'kbtn held' : 'kbtn'
+    b.className = ['kbtn', BINDS[bind]?.held ? 'held' : '', extra].filter(Boolean).join(' ')
     const label = BINDS[bind]?.label ?? '?'
     b.innerHTML =
       `<span class="t">${short.replace(/\n/g, '<br>')}</span>` +
       `<span class="k">${escapeHtml(label)}</span>`
     if (BINDS[bind]?.noDcsDefault) b.classList.add('nodcs')
-    this._bindButton(b, () => bind, held)
+    this._bindButton(b, () => bind)
+    this.keys[bind] = b
     return b
   }
 
@@ -159,31 +237,70 @@ export class TouchControls {
    * click has no duration. And `click` on a touchscreen fires about 300 ms
    * after the finger lands on some browsers, which on a trainer that grades you
    * on when you pressed something is a real error rather than a nicety.
+   *
+   * THE RELEASE BELONGS TO THE PRESS. The bind is remembered when the finger
+   * lands and that same bind is released when it lifts, whatever the button
+   * says by then. The primary button changes what it is under your finger —
+   * hold it for THROTTLES IDLE and it has become SPEEDBRAKE IN before you let
+   * go — so asking it again at release time let go of the wrong command. And it
+   * was never told that some of its steps are held at all, so one tap on
+   * THROTTLES IDLE pulled the levers back for the rest of the pattern, and the
+   * downwind then waited forever for power that could not be added.
    */
-  _bindButton(el, bindOf, held) {
+  _bindButton(el, bindOf) {
+    let active = null
+    let pointer = null
+    const release = () => {
+      if (!active) return
+      const bind = active
+      active = null
+      pointer = null
+      this._releases.delete(release)
+      el.classList.remove('down')
+      this._release(bind)
+      // Do not keep the focus: on a laptop with a touchscreen the next press of
+      // the space bar would otherwise work this button again.
+      el.blur()
+    }
     const down = (e) => {
       e.preventDefault()
       e.stopPropagation()
+      // One finger per button. A second one landing on it is not a second press.
+      if (active) return
       const bind = bindOf()
       if (!bind) return
+      active = bind
+      pointer = e.pointerId
+      this._releases.add(release)
       el.classList.add('down')
+      // Captured, so a thumb that drifts off the edge of a throttle button is
+      // still holding it. `lostpointercapture` is the browser taking it away.
       el.setPointerCapture?.(e.pointerId)
-      this.onPress(bind)
+      this._press(bind)
     }
     const up = (e) => {
+      if (e.pointerId !== pointer) return
       e.preventDefault()
       e.stopPropagation()
-      el.classList.remove('down')
-      const bind = bindOf()
-      if (held && bind) this.onRelease(bind)
+      release()
     }
     el.addEventListener('pointerdown', down)
-    el.addEventListener('pointerup', up)
-    el.addEventListener('pointercancel', up)
-    // A finger that slides off a held button must release it, or the throttle
-    // stays open for the rest of the pattern.
-    el.addEventListener('pointerleave', (e) => {
-      if (el.classList.contains('down')) up(e)
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      el.addEventListener(type, up)
+    }
+    // Reached with Tab and pressed with Enter, or worked by a screen reader: a
+    // click with no pointer behind it. Such a click has no duration, so a lever
+    // gets a full throw of it. Holding Enter down repeats, and must not flip a
+    // toggle back and forth.
+    let lastClick = -Infinity
+    el.addEventListener('click', (e) => {
+      if (e.detail !== 0) return
+      const repeat = performance.now() - lastClick < 250
+      lastClick = performance.now()
+      const bind = repeat || active ? null : bindOf()
+      if (!bind) return
+      this._press(bind)
+      setTimeout(() => this._release(bind), BINDS[bind]?.held ? THROTTLE_TRAVEL_S * 1000 : 0)
     })
   }
 
@@ -223,6 +340,17 @@ export class TouchControls {
     // miss every width query and still needs the big card out of the way of
     // the buttons.
     document.body.classList.toggle('touch', on)
+    this._fit()
+    if (!on) this.setOpen(false)
+  }
+
+  /**
+   * Touch says the buttons exist. Compact says they are INSTEAD of a keyboard
+   * and a big screen. A 15-inch laptop with a touchscreen has all three, and
+   * hiding its key list left F1 doing nothing on a machine full of keys.
+   */
+  _fit() {
+    document.body.classList.toggle('compact', this.enabled && !roomForDesktopPanels(window))
   }
 
   /**
@@ -230,8 +358,15 @@ export class TouchControls {
    *
    * @param {object|null} step the snapshot's `current`
    * @param {boolean} holding whether the pattern has stopped to wait
+   * @param {Record<string, boolean>|null} lit bind id to "is this the current
+   *        state" — which view you are in, whether the hook is down. Half of
+   *        the pad is toggles, and a toggle that does not show which way it is
+   *        set is a guess.
+   * @param {number|null} throttle lever position, 0 to 1. THE JET is hidden while
+   *        the drawer is open, so without it on the button you are moving a
+   *        lever with nothing to say how far.
    */
-  update(step, holding) {
+  update(step, holding, lit = null, throttle = null) {
     // The ACTION is recorded whether or not the layer is showing; only the DOM
     // work is skipped. Bailing out entirely left the primary button holding a
     // stale action from before it was enabled — so a device that switched the
@@ -247,9 +382,28 @@ export class TouchControls {
     const hasKey = !!bind
     if (!this.enabled) return
 
+    if (lit) {
+      for (const [id, on] of Object.entries(lit)) {
+        const el = this.keys[id]
+        if (!el || this._lit[id] === on) continue
+        this._lit[id] = on
+        el.classList.toggle('on', on)
+        el.setAttribute('aria-pressed', String(on))
+      }
+    }
+
+    const pct = throttle == null ? null : `${Math.round(throttle * 100)}%`
+    if (pct !== null && pct !== this._lastPct) {
+      this._lastPct = pct
+      for (const id of ['throttleUp', 'throttleDown']) this.keys[id].dataset.pct = pct
+    }
+
+    this.primary.classList.toggle('optional', !!step?.optional)
     this.primary.classList.toggle('idle', !hasKey)
     this.primary.classList.toggle('holding', !!holding && hasKey)
-    this.primary.disabled = !hasKey
+    // Never while a finger is on it: some browsers stop sending events to a
+    // disabled button, and the release would be lost along with them.
+    this.primary.disabled = !hasKey && !this.primary.classList.contains('down')
 
     const title = step?.title ?? 'NOTHING TO DO'
     const key = hasKey ? step.key ?? BINDS[bind]?.label ?? '' : 'watch'
@@ -262,7 +416,19 @@ export class TouchControls {
       this._lastTitle = title
       this._lastKey = key
     }
-    const lbl = holding ? 'WAITING FOR YOU' : hasKey ? 'DO THIS' : 'ON RAILS'
+    // Say HOLD when it is a hold. The big button is the only instruction some
+    // people will read, and a tap on a throttle step moves the lever a
+    // hair's breadth and appears to do nothing.
+    const verb = BINDS[bind]?.held ? 'PRESS AND HOLD' : 'DO THIS'
+    const lbl = holding
+      ? `WAITING — ${verb}`
+      : step?.optional
+        ? 'IF DESIRED'
+        : hasKey
+          ? verb
+          : step
+            ? 'NOTICE THIS'
+            : 'ON RAILS'
     if (lbl !== this._lastLbl) {
       this.primary.querySelector('.lbl').textContent = lbl
       this._lastLbl = lbl
@@ -271,6 +437,7 @@ export class TouchControls {
 
   dispose() {
     this._watch?.()
+    globalThis.window?.removeEventListener('resize', this._onResize)
     this.root.remove()
   }
 }
@@ -280,5 +447,5 @@ function escapeHtml(s) {
 }
 
 /** Exported so a test can check every button names a real binding. */
-export const TOUCH_BINDS = [...PAD, ...HELD, ...VIEWS].map((i) => i.bind)
+export const TOUCH_BINDS = [...VIEWS, ...SYSTEM, ...PAD, ...HELD, ...RESETS].map((i) => i.bind)
 export { PAD, HELD, VIEWS }

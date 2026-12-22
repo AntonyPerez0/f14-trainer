@@ -474,5 +474,24 @@ console.log('\n--- starting in the groove skips what you already did ---')
   truthy(g.rails.wire === 3, 'and the same trap')
 }
 
+console.log('\n--- undoing something in a groove start costs you ---')
+{
+  const controls = new PilotControls()
+  controls.reset({ dirty: true })
+  const trainer = new ProcedureTrainer()
+  trainer.reset('GROOVE')
+  const p = trainer.progress['dw-gear']
+  const rails = { leg: { id: 'GROOVE' }, isComplete: false, time: 1, state: {} }
+  truthy(p.skipped, 'the gear is not on your list when you start in the groove')
+  controls.gearUp?.() ?? (controls.gearCmd = 0)
+  trainer.update(0.016, rails, controls)
+  truthy(!p.done && !p.skipped, 'raise it and it is, so the debrief counts it')
+
+  controls.gearCmd = 1
+  controls.gearNorm = 0.2
+  trainer.update(0.016, { ...rails, leg: { id: 'TOUCHDOWN' } }, controls)
+  truthy(controls.gearNorm === 1, 'and the wheels are down by the time they are needed')
+}
+
 console.log(fails ? `\n${fails} FAILURES\n` : '\nall procedure checks passed\n')
 process.exit(fails ? 1 : 0)

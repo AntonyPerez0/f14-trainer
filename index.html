@@ -8,6 +8,7 @@
       name="description"
       content="Browser-based F-14B Tomcat CASE 1 carrier recovery procedures trainer. The pattern flies itself; you run the checklist, on DCS World's own key bindings."
     />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2305080a'/%3E%3Cg fill='none' stroke='%233dff9a' stroke-width='2.5'%3E%3Ccircle cx='16' cy='17' r='5'/%3E%3Cpath d='M3 17h8M21 17h8M16 5v7'/%3E%3C/g%3E%3C/svg%3E" />
     <style>
       :root {
         --hud-green: #3dff9a;
@@ -20,6 +21,9 @@
       }
 
       * { box-sizing: border-box; }
+      /* An author `display` beats the browser's own [hidden] rule, which is how
+         NOT BOUND IN DCS came to be printed under every key in the trainer. */
+      [hidden] { display: none !important; }
 
       html, body {
         margin: 0;
@@ -71,6 +75,14 @@
         backdrop-filter: blur(6px);
         font-size: 11px; line-height: 1.55; letter-spacing: 0.04em;
         padding: 10px 12px; z-index: 20;
+        /* The view is behind these, and a drag that happens to start on one is
+           still a drag of the view. Anything with buttons in it opts back in. */
+        pointer-events: none; user-select: none; -webkit-user-select: none;
+      }
+      #debrief, #keyhelp { pointer-events: auto; }
+      .sr {
+        position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+        overflow: hidden; clip-path: inset(50%); white-space: nowrap;
       }
 
       /* ================= phase strip ================= */
@@ -81,10 +93,10 @@
       }
       #phases .ph {
         padding: 5px 13px;
-        font-size: 10px; letter-spacing: 0.2em; color: #4d6b60;
+        font-size: 10px; letter-spacing: 0.2em; color: #a9cfbe;
         border: 1px solid rgba(61, 255, 154, 0.14);
         border-right: none;
-        background: rgba(6, 12, 14, 0.72);
+        background: rgba(6, 12, 14, 0.84);
         white-space: nowrap;
       }
       #phases .ph:last-child { border-right: 1px solid rgba(61, 255, 154, 0.14); }
@@ -97,7 +109,8 @@
       /* ================= the NOW card ================= */
       #now {
         left: 50%; bottom: 22px; transform: translateX(-50%);
-        width: min(640px, 92vw);
+        /* 286 px a side is the key list on the left and the credit on the right. */
+        width: min(640px, calc(100vw - 572px));
         padding: 0; overflow: hidden;
         z-index: 30;
         border-color: rgba(61, 255, 154, 0.45);
@@ -118,6 +131,7 @@
       #now .headtext { padding: 11px 14px; flex: 1; min-width: 0; }
       #now .label { font-size: 9.5px; letter-spacing: 0.28em; color: var(--amber); }
       #now .title { font-size: 19px; letter-spacing: 0.12em; color: #eafff4; margin-top: 2px; }
+      #now .keyhint:empty { display: none; }
       #now .keyhint { font-size: 10px; color: var(--dim); margin-top: 2px; }
       #now .nodcs {
         display: inline-block; margin-top: 3px; padding: 1px 6px;
@@ -149,7 +163,9 @@
       #now.holding { border-color: var(--amber); }
       #now.holding .cap { background: var(--amber); color: #17110a; animation: pulse 1.05s ease-in-out infinite; }
       #now.holding .label { color: var(--amber); }
-      @keyframes pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.45 } }
+      /* The colour breathes, not the opacity: this is the key you are being asked to
+         press, and it should not keep fading out from under you. */
+      @keyframes pulse { 0%, 100% { background-color: var(--amber) } 50% { background-color: #c98514 } }
 
       #holdbar {
         left: 50%; top: 46px; transform: translateX(-50%);
@@ -167,7 +183,7 @@
        */
       #checklist {
         left: 12px; top: 46px; width: 234px;
-        max-height: calc(100vh - 250px); overflow: hidden;
+        max-height: calc(100vh - 140px); overflow: hidden;
       }
 
       #checklist h2 {
@@ -178,17 +194,17 @@
       #checklist ul { list-style: none; margin: 0; padding: 0; }
       #checklist li {
         display: flex; align-items: baseline; gap: 7px;
-        padding: 2.5px 0; color: #7fa596; font-size: 11px;
+        padding: 2.5px 0; color: #b4d6c7; font-size: 11px;
       }
-      #checklist li .tick { width: 12px; color: #3a5d51; }
+      #checklist li .tick { flex: 0 0 12px; color: #7fa596; }
       #checklist li .k {
-        margin-left: auto; font-size: 9.5px; color: #4d6b60;
+        margin-left: auto; font-size: 9.5px; color: #8fb5a5;
         border: 1px solid rgba(61,255,154,0.16); padding: 0 4px; white-space: nowrap;
       }
       #checklist li.now { color: #eafff4; }
       #checklist li.now .tick { color: var(--amber); }
       #checklist li.now .k { color: var(--hud-green); border-color: rgba(61,255,154,0.4); }
-      #checklist li.done { color: #4d6b60; }
+      #checklist li.done { color: #7fa596; }
       #checklist li.done .tick { color: var(--hud-green); }
       #checklist li.late .tick { color: var(--amber); }
       #checklist li.optional { font-style: italic; }
@@ -219,21 +235,50 @@
       #debrief dd { margin: 0; color: #cfe9dd; font-size: 11px; text-align: right; }
       #debrief .list { margin-top: 10px; font-size: 11px; color: var(--amber); line-height: 1.6; }
       #debrief .again {
-        margin-top: 13px; padding-top: 10px;
+        margin-top: 13px; padding-top: 12px;
         border-top: 1px solid rgba(61,255,154,0.16);
-        font-size: 11px; color: #9fd8bd; letter-spacing: 0.1em;
+        display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+      }
+
+      /* ================= the buttons that are not on the touch pad ================= */
+      .act {
+        display: flex; align-items: center; justify-content: center; gap: 10px;
+        min-height: 44px; padding: 8px 14px;
+        font: inherit; font-size: 11px; letter-spacing: 0.1em; cursor: pointer;
+        color: #04120b; background: var(--hud-green);
+        border: none; border-radius: 3px;
+        -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+      }
+      .act + .act { color: var(--hud-green); background: transparent; border: 1px solid var(--edge); }
+      .act .k { font-size: 10px; padding: 1px 7px; border: 1px solid currentColor; border-radius: 2px; opacity: 0.8; }
+      .act:hover { filter: brightness(1.15); }
+      button:focus-visible { outline: 2px solid #eafff4; outline-offset: 2px; }
+
+      #pausebar {
+        position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+        z-index: 42; background: var(--amber); color: #17110a;
+        font-size: 13px; letter-spacing: 0.2em; padding: 12px 20px; white-space: nowrap;
+        box-shadow: 0 6px 26px rgba(0,0,0,0.55);
       }
 
       /* ================= key list ================= */
-      #keyhelp { left: 12px; bottom: 12px; max-width: 262px; z-index: 21; }
-      #keyhelp h2 {
-        margin: 0 0 6px; font-size: 9.5px; letter-spacing: 0.2em;
-        color: var(--amber); font-weight: 600; cursor: pointer;
-        pointer-events: auto; user-select: none;
+      /* Scrolls rather than growing up into the checklist, which reaches 376 px on
+         the downwind. */
+      #keyhelp {
+        left: 12px; bottom: 12px; width: 262px; z-index: 21;
+        max-height: calc(100vh - 430px); overflow-y: auto; overscroll-behavior: contain;
       }
+      #keyhelp h2 { margin: 0 0 6px; }
+      #keyhelp h2 button {
+        display: block; width: 100%; padding: 0; text-align: left;
+        font: inherit; font-size: 9.5px; letter-spacing: 0.2em; font-weight: 600;
+        color: var(--amber); background: none; border: none; cursor: pointer;
+      }
+      #keyhelp.collapsed h2 { margin: 0; }
       #keyhelp dl { display: grid; grid-template-columns: 96px 1fr; gap: 1px 8px; margin: 0; }
       #keyhelp dt { color: var(--hud-green); font-size: 10.5px; }
       #keyhelp dd { margin: 0; color: #93b7a9; font-size: 10.5px; }
+      #keyhelp .sep { margin-top: 5px; color: var(--amber); white-space: nowrap; }
       #keyhelp .note { margin-top: 7px; font-size: 10px; color: #5f8577; line-height: 1.5; }
       #keyhelp.collapsed dl, #keyhelp.collapsed .note { display: none; }
 
@@ -243,6 +288,15 @@
        * touchscreen gets them too — they fold away and the keyboard is
        * untouched — but a desktop never sees a pixel of this.
        */
+      :root {
+        /* Height of the bottom row: the big button and CONTROLS share it, so
+           their edges line up whatever is written on them. */
+        --bar: 52px;
+        --inset: max(env(safe-area-inset-left), env(safe-area-inset-right));
+      }
+      #touch, #touch button {
+        -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+      }
       #touch { display: none; }
       #touch.show { display: block; }
 
@@ -252,14 +306,16 @@
         z-index: 34;
         /* Leaves 100 px each side for the CONTROLS handle. `78vw` looked fine
            on a 844 px phone and ran straight under the handle on a 667 px one,
-           which is every older handset in landscape. */
-        z-index: 34; width: min(520px, calc(100vw - 200px));
-        display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto;
+           which is every older handset in landscape. Both insets come off both
+           sides, because it is centred and the handle moves in by one. */
+        width: min(520px, calc(100vw - 200px - 2 * var(--inset)));
+        height: var(--bar);
+        display: grid; align-content: center; grid-template-columns: 1fr auto; grid-template-rows: auto auto;
         gap: 0 10px; align-items: center;
-        padding: 9px 14px;
+        padding: 0 14px;
         font-family: inherit; text-align: left; cursor: pointer;
         color: #04120b; background: var(--hud-green);
-        border: none; border-radius: 3px;
+        border: 1px solid transparent; border-radius: 3px;
         box-shadow: 0 6px 26px rgba(0,0,0,0.55);
         -webkit-tap-highlight-color: transparent;
         touch-action: none; user-select: none;
@@ -278,7 +334,9 @@
         background: rgba(0,0,0,0.10); white-space: nowrap;
       }
       #touchdo.down { filter: brightness(0.86); }
-      #touchdo.holding { animation: pulse 1.05s ease-in-out infinite; }
+      #touchdo.optional { background: #14100a; color: var(--amber); border-color: var(--amber); }
+      #touchdo.optional .key { border-color: rgba(255,176,46,0.5); }
+      #touchdo.holding { background: var(--amber); animation: pulse 1.05s ease-in-out infinite; }
       #touchdo.idle {
         background: rgba(6,12,14,0.84); color: var(--dim);
         border: 1px solid var(--edge);
@@ -288,7 +346,7 @@
       #touchtoggle {
         position: fixed; right: calc(10px + env(safe-area-inset-right));
         bottom: calc(12px + env(safe-area-inset-bottom));
-        z-index: 34; padding: 10px 12px;
+        z-index: 34; height: var(--bar); padding: 0 12px;
         font-family: inherit; font-size: 9px; letter-spacing: 0.2em;
         color: var(--hud-green); background: var(--panel);
         border: 1px solid var(--edge); border-radius: 3px; cursor: pointer;
@@ -300,26 +358,23 @@
          the aeroplane and this covers a third of a phone. */
       #touchdrawer {
         position: fixed; z-index: 33; display: none;
-        left: 0; right: 0; bottom: calc(74px + env(safe-area-inset-bottom));
-        padding: 8px calc(8px + env(safe-area-inset-left)) 8px calc(8px + env(safe-area-inset-right));
+        left: 0; right: 0; bottom: calc(22px + var(--bar) + env(safe-area-inset-bottom));
+        padding: 8px calc(8px + env(safe-area-inset-right)) 8px calc(8px + env(safe-area-inset-left));
         background: linear-gradient(to top, rgba(4,8,10,0.94), rgba(4,8,10,0.72));
         border-top: 1px solid var(--edge);
       }
       #touch.open #touchdrawer { display: block; }
 
-      /* Fourteen controls in two rows of seven, which is what fits across a
-         phone in landscape with each one still big enough to hit. */
+      /* Twenty-four controls, eight across and three down, in one grid so every
+         edge lines up. The views used to be a separate row of six at their own
+         width, and no button in it sat above anything in the pad below. */
       #touchpad {
         display: grid; gap: 6px;
-        grid-template-columns: repeat(7, minmax(0, 1fr));
-      }
-      #touchviews {
-        display: grid; gap: 6px; margin-bottom: 6px;
-        grid-template-columns: repeat(6, minmax(0, 1fr));
-        max-width: 560px;
+        grid-template-columns: repeat(var(--cols, 8), minmax(0, 1fr));
+        max-width: 900px; margin: 0 auto;
       }
 
-      .kbtn, .vbtn {
+      .kbtn {
         font-family: inherit; cursor: pointer;
         color: #cfe9dd; background: var(--panel);
         border: 1px solid var(--edge); border-radius: 3px;
@@ -336,16 +391,29 @@
         opacity: 0.85; white-space: nowrap;
       }
       .kbtn.nodcs .k { color: var(--amber); }
-      .kbtn.down, .vbtn.down { background: var(--hud-green); color: #04120b; }
+      .kbtn.on { border-color: var(--hud-green); color: var(--hud-green); }
+      .kbtn.down { background: var(--hud-green); color: #04120b; }
       .kbtn.down .k { color: #04120b; }
       .kbtn.held { border-color: rgba(255,176,46,0.45); }
-      .vbtn { min-height: 34px; font-size: 9px; letter-spacing: 0.08em; }
+      .kbtn[data-pct]::after { content: attr(data-pct); font-size: 8px; line-height: 1; }
+      #touchdrawer .credit {
+        max-width: 900px; margin: 6px auto 0; text-align: center;
+        font-size: 8.5px; color: #8fb5a5;
+      }
+      .kbtn.sys { background: rgba(20, 32, 36, 0.9); }
 
       /* With the drawer up there is no room for the reference panels, and
          nobody reads a checklist while reaching for a switch. */
       body.padopen #checklist,
       body.padopen #strip,
-      body.padopen #now { display: none; }
+      body.padopen #now,
+      body.padopen:not(.compact) #keyhelp { display: none; }
+
+      /* The pass is over: nothing is being asked for, and the card and the big
+         button underneath the debrief only said NOTHING TO DO from behind it. */
+      body.debriefing #now, body.debriefing #holdbar, body.debriefing #touchdo { display: none; }
+      body.touch.debriefing #checklist, body.touch.debriefing #strip,
+      body.touch.debriefing #touch #touchdrawer, body.touch.debriefing #touchtoggle { display: none; }
 
       /*
        * Wherever there are on-screen controls, the big card gets out of the
@@ -359,7 +427,7 @@
       body.touch #now {
         bottom: auto; top: calc(54px + env(safe-area-inset-top));
       }
-      body.touch #now .why, body.touch #now .next { display: none; }
+      body.touch #now .why, body.compact #now .next { display: none; }
 
       /*
        * The on-screen pad replaces the key list, and replaces it properly:
@@ -367,7 +435,9 @@
        * lost by hiding the list. Without this the desktop key list sat at the
        * bottom left of a tablet with the primary button drawn across it.
        */
-      body.touch #keyhelp { display: none; }
+      body.compact #keyhelp:not(.asked) { display: none; }
+      body.touch:not(.compact) #keyhelp { max-height: calc(100vh - 462px); }
+      body.compact #keyhelp.asked { z-index: 45; max-height: calc(100vh - 24px); }
 
       /*
        * The compact panel sizes apply wherever there are on-screen controls,
@@ -377,7 +447,13 @@
        * 234 px checklist. A device with buttons on the glass needs the panels
        * out of the way at any size.
        */
-      body.touch #checklist { max-width: 190px; font-size: 10px; padding: 8px 10px; }
+      body.touch #checklist {
+        width: 190px; font-size: 10px; padding: 8px 10px;
+        left: calc(12px + env(safe-area-inset-left));
+        max-height: calc(100vh - 132px);
+      }
+      body.touch #strip { right: calc(12px + env(safe-area-inset-right)); }
+      body.touch #checklist, body.touch #strip { top: calc(54px + env(safe-area-inset-top)); }
       body.touch #checklist li { font-size: 10px; }
       body.touch #strip { font-size: 10px; padding: 8px 10px; }
       body.touch #strip dt, body.touch #strip dd { font-size: 9.5px; }
@@ -391,25 +467,42 @@
        * So the heading shrinks to a caption and the cue stays legible, rather
        * than the whole thing being scaled down uniformly.
        */
-      body.touch #now { width: min(400px, calc(100vw - 440px)); left: 50%; }
+      body.touch #now { width: min(400px, calc(100vw - 440px - 2 * var(--inset))); left: 50%; }
       body.touch #now .cap { min-width: 0; padding: 7px 9px; font-size: 11.5px; }
       body.touch #now .headtext { padding: 6px 10px; }
       body.touch #now .label { font-size: 7.5px; letter-spacing: 0.22em; }
       body.touch #now .title { font-size: 12.5px; letter-spacing: 0.08em; margin-top: 1px; }
-      body.touch #now .keyhint { display: none; }
+      body.compact #now .keyhint { display: none; }
       body.touch #now .nodcs { font-size: 7.5px; padding: 0 4px; margin-top: 2px; }
       body.touch #now .body { padding: 6px 10px 7px; }
       body.touch #now .cue { font-size: 10px; line-height: 1.5; }
       body.touch #now .radio { font-size: 10px; margin-top: 5px; padding: 4px 8px; }
 
-      body.touch #credits { display: none; }
+      /* Its corner is the CONTROLS button. The credit is in the drawer and the
+         debrief instead — it has to be somewhere, the licence says so. */
+      body.touch #credits.show { display: none; }
       /*
        * The hold bar is redundant here and was peeking out from behind the
        * card. With on-screen controls the same fact is stated twice already —
        * the card turns amber and pulses, and the primary button reads WAITING
        * FOR YOU — so a third copy is just something to collide with.
        */
-      body.touch #holdbar { display: none; }
+      body.touch #holdbar.show { display: none; }
+
+      /* Just above the big button, where the thumb and the eye already are.
+         Behind the card, which is where it used to be, nobody saw one at all. */
+      body.touch #toast {
+        top: auto; bottom: calc(20px + var(--bar) + env(safe-area-inset-bottom));
+        transform: translateX(-50%); white-space: nowrap;
+      }
+      /* Where the big button was: in the middle of the screen it lay across the
+         drawer, and a tap meant for a switch resumed the pass instead. */
+      body.touch #pausebar {
+        top: auto; bottom: calc(12px + env(safe-area-inset-bottom));
+        transform: translateX(-50%); height: var(--bar); padding-block: 0;
+        width: min(520px, calc(100vw - 200px - 2 * var(--inset)));
+      }
+      body.touch.padopen #toast { bottom: auto; top: calc(56px + env(safe-area-inset-top)); }
 
 
 
@@ -438,18 +531,21 @@
        * 15-inch touchscreen laptop that has both a keyboard and room for it.
        */
       @media (max-width: 900px), (max-height: 560px) {
-        #keyhelp { display: none; }
-        #checklist { max-width: 190px; font-size: 10px; padding: 8px 10px; }
+        #checklist { width: 190px; font-size: 10px; padding: 8px 10px; }
         #checklist li { font-size: 10px; }
         #strip { font-size: 10px; padding: 8px 10px; }
         #strip dt, #strip dd { font-size: 9.5px; }
-        #phases { font-size: 8.5px; padding: 5px 8px; gap: 4px; }
+        #phases .ph { font-size: 9px; padding: 5px 9px; letter-spacing: 0.12em; }
         #now {
           /* The side panels take about 200 px on the left and 190 on the
              right, so that is what the card has to stay clear of — not the
              single panel width the first version subtracted. */
           width: min(440px, calc(100vw - 410px));
           left: 50%;
+          /* Hung from the top here, so it must let go of the bottom. Pinned to
+             both, it stretched the full height of the window with the
+             aeroplane behind it. */
+          bottom: auto;
         }
         /* Clear of the phase strip, which ends at 48 px. Everything was tucked
            under it by two pixels — invisible in a screenshot and exactly the
@@ -459,7 +555,17 @@
         #now .cue { font-size: 11px; }
         #now .title { font-size: 15px; }
         #now .cap { min-width: 84px; padding: 9px 10px; font-size: 13px; }
-        #credits { display: none; }
+        /* The card is where the bar was, and already says WAITING FOR YOU. */
+        #holdbar.show { display: none; }
+        /* The list opens over everything else, because there is no beside. */
+        #keyhelp { z-index: 36; max-height: calc(100vh - 24px); }
+        body:not(.touch) #toast { top: auto; bottom: 78px; white-space: nowrap; }
+        /* The results need the whole of a small window. */
+        body.debriefing #checklist, body.debriefing #strip, body.debriefing #credits,
+        body.debriefing #keyhelp:not(.asked) { display: none; }
+      }
+      @media (max-height: 560px) {
+        body.debriefing #phases { display: none; }
       }
 
       /*
@@ -492,33 +598,57 @@
        * reference material around the edges of it.
        */
       @media (max-height: 440px) {
-        #checklist { max-width: 168px; padding: 6px 8px; }
-        #checklist h2 { font-size: 8.5px; margin-bottom: 4px; }
+        :root { --bar: 44px; }
+        body #checklist { width: 176px; padding: 6px 8px; line-height: 1.25; }
+        #checklist h2 { font-size: 9px; margin-bottom: 4px; }
         #checklist .brief { display: none; }
-        #checklist li { font-size: 9px; padding: 1.5px 0; }
-        #strip { padding: 6px 8px; }
-        #strip h2 { font-size: 8.5px; margin-bottom: 4px; }
-        #strip dt, #strip dd { font-size: 9px; }
-        #phases { font-size: 7.5px; }
+        body #checklist li { font-size: 9px; padding: 1.5px 0; }
+        #checklist li .k { font-size: 8.5px; }
+        body #strip { width: 140px; padding: 6px 8px; line-height: 1.3; }
+        #strip h2 { font-size: 9px; margin-bottom: 4px; }
+        body #strip dt, body #strip dd { font-size: 9px; }
         #phases .ph { padding: 3px 7px; }
         #now .cap { min-width: 70px; padding: 6px 8px; font-size: 11px; }
         #now .title { font-size: 13px; }
         #now .label { font-size: 8px; }
-        #now .keyhint, #now .cue { font-size: 9.5px; }
+        #now .cue { font-size: 9.5px; }
         #now .body { padding: 6px 10px 8px; }
         #checklist, #strip, #now { top: 44px; }
-        #touchdo { padding: 6px 12px; }
+        body.touch #checklist, body.touch #strip, body.touch #now {
+          top: calc(44px + env(safe-area-inset-top));
+        }
+        body.touch #checklist { max-height: calc(100vh - 108px); }
+        body.touch #now { width: min(400px, calc(100vw - 408px - 2 * var(--inset))); }
         #touchdo .ttl { font-size: 14px; }
-        .kbtn { min-height: 40px; }
+        .kbtn { min-height: 44px; }
+        #debrief { padding: 8px 12px; }
+        #debrief .grade { font-size: 20px; }
+        #debrief dl { margin-top: 6px; gap: 0 12px; grid-template-columns: 1fr auto 1fr auto; }
+        #debrief .list { margin-top: 5px; }
+        #debrief .again { margin-top: 7px; padding-top: 8px; }
+      }
 
+      /* Shorter than any current phone: an SE in landscape with browser bars. */
+      @media (max-height: 350px) {
+        #strip .minor { display: none; }
+      }
+
+      /* Too narrow for the key and the words; the key is on the big button. */
+      @media (max-width: 620px) {
+        body.touch #now .cap { display: none; }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #now.holding .cap, #touchdo.holding { animation: none; }
       }
 
       /* ================= misc ================= */
       #toast {
-        left: 50%; top: 50%; transform: translate(-50%, -140px);
-        border: none; background: none; backdrop-filter: none;
+        left: 50%; top: 24%; transform: translateX(-50%);
+        border: none; background: rgba(6, 12, 14, 0.66); backdrop-filter: none;
+        padding: 4px 12px; text-align: center;
         font-size: 15px; letter-spacing: 0.2em; color: var(--hud-green);
-        text-shadow: 0 0 16px rgba(0,0,0,0.9); display: none; z-index: 26;
+        text-shadow: 0 0 16px rgba(0,0,0,0.9); display: none; z-index: 50;
         pointer-events: none;
       }
       #toast.show { display: block; }
@@ -527,9 +657,23 @@
       #credits {
         right: 12px; bottom: 12px; font-size: 9.5px; letter-spacing: 0.06em;
         color: #6f8f82; border-color: rgba(61, 255, 154, 0.14);
-        display: none; max-width: 40vw; text-align: right;
+        display: none; text-align: right;
+        /* The card is 640 px wide in the middle; this is what is left of it. */
+        max-width: max(258px, calc(50vw - 344px));
       }
       #credits.show { display: block; }
+      /* And when the card moves to the top, the bottom corner is free again. */
+      @media (max-width: 900px), (max-height: 560px) {
+        #credits { max-width: min(400px, 50vw); top: auto; bottom: 12px; }
+      }
+      #debrief .credit { margin-top: 8px; font-size: 9px; color: #7fa596; }
+
+      #notice {
+        position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+        z-index: 55; max-width: 80vw; padding: 14px 20px; text-align: center;
+        font-size: 13px; letter-spacing: 0.1em; line-height: 1.7;
+        color: #17110a; background: var(--amber); border-radius: 3px;
+      }
     </style>
   </head>
 
@@ -540,7 +684,8 @@
         <div class="sub">CASE 1 PROCEDURES TRAINER</div>
         <div class="bar"><i id="bootbar"></i></div>
         <div class="status" id="bootstatus">initialising&hellip;</div>
-        <div class="err" id="booterr" hidden></div>
+        <div class="err" id="booterr" role="alert" hidden></div>
+        <noscript><div class="err">This trainer needs JavaScript switched on.</div></noscript>
       </div>
 
       <div id="phases" class="panel"></div>
@@ -580,11 +725,15 @@
         <div class="pct" id="db-pct"></div>
         <dl id="db-items"></dl>
         <div class="list" id="db-list"></div>
-        <div class="again">R &mdash; fly it again from the initial &nbsp;&middot;&nbsp; C &mdash; start in the groove</div>
+        <div class="again">
+          <button type="button" class="act" data-bind="restart">FLY IT AGAIN <span class="k">R</span></button>
+          <button type="button" class="act" data-bind="startGroove">START IN THE GROOVE <span class="k">C</span></button>
+        </div>
+        <div class="credit"></div>
       </div>
 
       <div class="panel" id="keyhelp">
-        <h2 id="keyhelptoggle">DCS KEY BINDINGS &nbsp;[F1 or /]</h2>
+        <h2><button type="button" id="keyhelptoggle" aria-expanded="true">DCS KEY BINDINGS &nbsp;[F1 or /]</button></h2>
         <dl>
           <dt>G</dt><dd>gear toggle</dd>
           <dt>LShift + G</dt><dd>gear down</dd>
@@ -602,23 +751,31 @@
           <dt>D *</dt><dd>DLC select</dd>
           <dt>A *</dt><dd>auto throttle</dd>
           <dt>S *</dt><dd>SAS</dd>
+          <dt class="sep">Trainer only</dt><dd class="sep"></dd>
           <dt>1 &hellip; 6</dt><dd>camera views</dd>
           <dt>Mouse drag</dt><dd>move the view &mdash; any of the six</dd>
           <dt>Mouse wheel</dt><dd>range, or zoom in the fixed views</dd>
-          <dt>Num 8 / Num 2</dt><dd>raise / lower seat</dd>
-          <dt>Num 5</dt><dd>recentre this view</dd>
+          <dt>Num 8 / 2</dt><dd>raise / lower seat (or = / -)</dd>
+          <dt>Num 5</dt><dd>recentre this view (or 0)</dd>
           <dt>R / C</dt><dd>restart / groove</dd>
           <dt>P</dt><dd>pause</dd>
           <dt>F1 or /</dt><dd>this list</dd>
         </dl>
         <div class="note">
-          These are DCS World's own defaults, so the muscle memory transfers.
+          The first group are DCS World's own defaults, so the muscle memory
+          transfers.<br />
+          <b>*</b> DLC, auto throttle and SAS ship <b>unbound</b> in DCS. Map
+          those three yourself.<br />
           Note that the hook is <b>LCtrl + H</b> &mdash; plain H does nothing,
           in DCS or here.
         </div>
       </div>
 
       <div class="panel" id="toast"></div>
+      <div id="notice" role="alert" hidden></div>
+      <div id="say" class="sr" role="status"></div>
+
+      <button type="button" class="act" id="pausebar" data-bind="pause" hidden>PAUSED &mdash; RESUME <span class="k">P</span></button>
 
       <!-- Attribution for third-party assets. The bundled F-14 model is
            Creative Commons, which obliges us to credit the author wherever the
@@ -637,6 +794,26 @@
       </div>
     </div>
 
+    <script>
+      // If the trainer itself never arrives there is nothing in it to say so,
+      // and the page sat on "initialising…" for ever. This is the one part that
+      // has to work when nothing else did.
+      ;(function () {
+        var say = function (text) {
+          var status = document.getElementById('bootstatus')
+          var err = document.getElementById('booterr')
+          if (status && !window.__sim && err && err.hidden) status.textContent = text
+        }
+        window.addEventListener('error', function (e) {
+          if (e.target && e.target.tagName === 'SCRIPT') {
+            say('Could not load the trainer. Check your connection and reload.')
+          }
+        }, true)
+        setTimeout(function () {
+          say('Still loading. If this does not finish, check your connection and reload.')
+        }, 15000)
+      })()
+    </script>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

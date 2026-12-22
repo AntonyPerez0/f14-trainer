@@ -153,6 +153,17 @@ console.log('\n--- releasing a key releases the command it started ---')
   eq(released.at(-1), 'gearUp', 'the release is the command that was pressed, not what the key means now')
 }
 
+console.log('\n--- the seat keys on a European keyboard ---')
+{
+  const pressed = []
+  const km = new DcsKeymap({ onPress: (id) => pressed.push(id) })
+  km.keyDown('Slash', false, { key: '-', preventDefault() {} })
+  eq(pressed.at(-1), 'seatDown', 'the key that types - lowers the seat, wherever it is')
+  km.keyUp('Slash')
+  km.keyDown('Slash', false, { key: '/', preventDefault() {} })
+  eq(pressed.at(-1), 'help', 'and / is still the key list')
+}
+
 console.log('\n--- nothing collides ---')
 {
   const seen = new Map()

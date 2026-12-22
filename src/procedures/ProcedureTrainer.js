@@ -1,11 +1,19 @@
 import { STEPS, STEPS_BY_LEG, radioFor } from './steps.js'
 import { LEG_IDS, PHASE_STRIP } from '../rails/legs.js'
-import { BINDS, bindsForKey, looksLikeACommand } from '../input/DcsKeymap.js'
+import { BINDS, bindsForKey, isAircraftBind, looksLikeACommand } from '../input/DcsKeymap.js'
 import { clamp } from '../util/units.js'
 
 /** Seconds to ramp the world to a stop, and to let it go again. */
 const FREEZE_S = 0.75
 const RELEASE_S = 0.45
+
+/** How long a "just notice this" item stays on the card before it ticks. */
+const NOTICE_S = 1.6
+
+/** Items marked `keep` can be asked for again up to and including this leg. */
+const KEEP_UNTIL = LEG_IDS.indexOf('GROOVE')
+
+const legIndexOf = (step) => LEG_IDS.indexOf(step.leg)
 
 /**
  * The instructor.
@@ -59,6 +67,9 @@ export class ProcedureTrainer {
     this.flashUntil = 0
     this.legId = fromLegId
     this.complete = false
+    /** Real seconds spent stopped, waiting. */
+    this.heldS = 0
+    this._noticedS = 0
     this._announced = new Set()
   }
 
@@ -100,15 +111,22 @@ export class ProcedureTrainer {
   noteUnbound(code, heldMods) {
     if (!looksLikeACommand(code)) return null
 
+    const onThisKey = bindsForKey(code)
+    // Cmd+Tab, Ctrl+R, Ctrl+T: working the browser, not the aeroplane. Ctrl on
+    // a key that IS an aircraft command still counts — that is LCtrl+S for the
+    // SAS straight after LCtrl+H for the hook, and worth pointing out.
+    if (heldMods.includes('meta')) return null
+    if (heldMods.includes('ctrl') && !onThisKey.some((b) => isAircraftBind(b.id))) return null
+
     this.fumbles++
     this.lastFumble = { code, heldMods, at: Date.now() }
-
-    const onThisKey = bindsForKey(code)
-    if (!onThisKey.length) return null
 
     const pressed = heldMods.length
       ? `${heldMods.map(modWord).join(' + ')} + ${describeKey(code)}`
       : describeKey(code)
+    // Never count one without saying so: the debrief's WRONG KEYS has to be a
+    // number you could have kept yourself.
+    if (!onThisKey.length) return `${pressed} is not bound to anything`
     const options = onThisKey.map((b) => b.label).join(', ')
     return onThisKey.length === 1
       ? `${pressed} does nothing — that command is ${options}`
@@ -125,6 +143,10 @@ export class ProcedureTrainer {
    * @param {import('./PilotControls.js').PilotControls} controls
    */
   update(dt, rails, controls) {
+    // Across the ramp with something still travelling — put the gear back down at
+    // the last second and it lands you on the belly. The hold is about the
+    // handle, so the jet finishes the job.
+    if (this.legId === 'GROOVE' && rails.leg.id === 'TOUCHDOWN') controls.settle()
     this.legId = rails.leg.id
     this.complete = rails.isComplete
 
@@ -143,27 +165,71 @@ export class ProcedureTrainer {
     const legIndex = LEG_IDS.indexOf(this.legId)
     for (const step of STEPS) {
       const p = this.progress[step.id]
-      if (p.done) continue
-      if (legIndex < LEG_IDS.indexOf(step.leg)) continue
+      if (legIndex < legIndexOf(step)) continue
 
       if (step.informational) {
-        markDone(p, rails.time, false)
+        // Leaving the leg ends it. Otherwise it takes its turn on the card,
+        // below — ticking it here meant five of the chart's items were done in
+        // the frame they appeared and nobody ever saw them.
+        if (!p.done && legIndex > legIndexOf(step)) markDone(p, rails.time, false)
         continue
       }
+
+      // Done is not the same as still done. Put the gear back up on the
+      // downwind and the tick has to come off and the pattern has to ask again,
+      // or it lands you wheels up with a full score — the one outcome this
+      // whole trainer exists to prevent.
+      if (p.done && step.keep && legIndex <= KEEP_UNTIL && !step.satisfied(controls)) {
+        p.done = false
+        p.reopened = true
+        // A groove start marks the downwind items as not yours to do. Undo one
+        // and it is yours again, and the debrief has to say so.
+        p.skipped = false
+      }
+      if (p.done) continue
+
       if (step.satisfied(controls)) {
-        markDone(p, rails.time, this.holding && this.holdStepId === step.id)
+        // Late means the pattern was stopped for it — in whatever order you
+        // then worked through what was outstanding. Except in the wires: the
+        // aeroplane is stopped there because it has landed, and three items in
+        // two seconds is not a deadline anyone could make by reading the card.
+        const owed = step.leg === this.legId || p.reopened
+        const late = this.holding && !!step.hold && owed && this.legId !== 'ROLLOUT'
+        markDone(p, rails.time, late || p.late)
         this.bus?.emit('stepDone', { id: step.id, late: p.late })
       }
     }
 
+    this._notice(dt, rails.time)
+
     // Who is holding us up, if anyone.
     const blocking = this._blockingStep(rails.leg.id)
+    const wasHolding = this.holding
     this.holding = !!rails.holding && !!blocking
+    if (this.holding && this.legId !== 'ROLLOUT') this.heldS += dt
+    if (wasHolding && !this.holding) this.bus?.emit('released', { legId: this.legId })
     this.holdStepId = this.holding ? blocking.id : null
 
     const target = this.holding ? 0 : 1
     const rate = dt / (this.holding ? FREEZE_S : RELEASE_S)
     this.timeScale = clamp(this.timeScale + clamp(target - this.timeScale, -rate, rate), 0, 1)
+    // No easing at the ramp. Three quarters of a second at 130 knots is the
+    // whole wire field, so a late ball call coasted the jet past all four wires
+    // and then recorded a four-wire it had never been near.
+    if (this.holding && this.legId === 'GROOVE') this.timeScale = 0
+  }
+
+  /** Give the check on the card its few seconds, then tick it. */
+  _notice(dt, time) {
+    const step = this._remaining(this.legId)[0]
+    if (!step?.informational || step.stay) {
+      this._noticedS = 0
+      return
+    }
+    this._noticedS += dt
+    if (this._noticedS < NOTICE_S) return
+    this._noticedS = 0
+    markDone(this.progress[step.id], time, false)
   }
 
   /**
@@ -176,8 +242,28 @@ export class ProcedureTrainer {
   }
 
   _blockingStep(legId) {
-    const steps = STEPS_BY_LEG[legId] ?? []
+    const steps = [...this._reopened(legId), ...(STEPS_BY_LEG[legId] ?? [])]
     return steps.find((s) => s.hold && !this.progress[s.id].done) ?? null
+  }
+
+  /** Items from earlier legs that were done and have since been undone. */
+  _reopened(legId) {
+    const legIndex = LEG_IDS.indexOf(legId)
+    if (legIndex > KEEP_UNTIL) return []
+    return STEPS.filter(
+      (s) => s.keep && legIndexOf(s) < legIndex && !this.progress[s.id].done,
+    )
+  }
+
+  /**
+   * What is left to do on this leg, in the order to ask for it: anything that
+   * has come undone, then what the chart requires, then what it asks you to
+   * notice, and only then what it marks "if desired".
+   */
+  _remaining(legId) {
+    const rank = (s) => (s.optional ? 2 : s.informational ? 1 : 0)
+    const open = (STEPS_BY_LEG[legId] ?? []).filter((s) => !this.progress[s.id].done)
+    return [...this._reopened(legId), ...open.sort((a, b) => rank(a) - rank(b))]
   }
 
   /** Optional steps are offered, never enforced, and never counted against you. */
@@ -202,7 +288,7 @@ export class ProcedureTrainer {
   snapshot(rails, controls = null) {
     this._controls = controls ?? this._controls
     const legId = rails.leg.id
-    const legSteps = STEPS_BY_LEG[legId] ?? []
+    const legSteps = [...this._reopened(legId), ...(STEPS_BY_LEG[legId] ?? [])]
 
     const checklist = legSteps.map((s) => ({
       id: s.id,
@@ -216,12 +302,9 @@ export class ProcedureTrainer {
       optional: !!s.optional,
     }))
 
-    // An optional step never jumps the queue: it is offered once everything
-    // the chart actually requires on this leg is done, so "if desired" cannot
-    // hold up something that is not.
-    const remaining = legSteps
-      .filter((s) => !this.progress[s.id].done)
-      .sort((a, b) => (a.optional ? 1 : 0) - (b.optional ? 1 : 0))
+    // An optional step never jumps the queue, and neither does a check: see
+    // _remaining. Nothing you only have to look at can hold up a switch.
+    const remaining = this._remaining(legId)
     const current = remaining[0] ?? null
     const next = remaining[1] ?? this._firstStepOfNextLeg(legId)
 
@@ -242,11 +325,16 @@ export class ProcedureTrainer {
       systems: this._controls?.snapshot ?? null,
 
       holding: this.holding,
+      /**
+       * Holding, and it is your fault. On the rollout the jet has stopped
+       * because it has landed, so nothing there is flagged as overdue.
+       */
+      overdue: this.holding && legId !== 'ROLLOUT',
       holdTitle: this.holdStepId ? (STEPS.find((s) => s.id === this.holdStepId)?.title ?? '') : '',
       timeScale: this.timeScale,
 
-      done: STEPS.filter((s) => this.progress[s.id].done && !this.progress[s.id].skipped).length,
-      total: STEPS.filter((s) => !this.progress[s.id].skipped).length,
+      done: this._graded().filter((s) => this.progress[s.id].done).length,
+      total: this._graded().length,
       /** Taken, not required — shown in the debrief as a note rather than a score. */
       optionalTaken: STEPS.filter((s) => s.optional && this.progress[s.id].done).map((s) => s.title),
       complete: this.complete,
@@ -257,7 +345,8 @@ export class ProcedureTrainer {
     const i = LEG_IDS.indexOf(legId)
     for (let j = i + 1; j < LEG_IDS.length; j++) {
       const steps = (STEPS_BY_LEG[LEG_IDS[j]] ?? []).filter((s) => !this.progress[s.id].done)
-      if (steps.length) return steps[0]
+      // Preview the first thing you will have to DO there, if there is one.
+      if (steps.length) return steps.find((s) => !s.informational) ?? steps[0]
     }
     return null
   }
@@ -308,8 +397,8 @@ export class ProcedureTrainer {
 
     return {
       onTime,
-      late: late.map((s) => s.title),
-      missed: missed.map((s) => s.title),
+      late: late.map(titleWithLeg),
+      missed: missed.map(titleWithLeg),
       /** Chart items marked "if desired" that the pilot chose to take. */
       optionalTaken: STEPS.filter(
         (s) => s.optional && !this.progress[s.id].skipped && this.progress[s.id].done,
@@ -322,6 +411,7 @@ export class ProcedureTrainer {
       grooveTimeS: rails.grooveTimeS,
       touchdownFt: rails.touchdown ? { x: rails.touchdown.x, y: rails.touchdown.y } : null,
       elapsedS: rails.time,
+      heldS: this.heldS,
     }
   }
 }
@@ -334,6 +424,12 @@ function markDone(p, time, late) {
   p.done = true
   p.late = !!late
   p.atTime = time
+}
+
+/** THROTTLES IDLE happens twice in a pass, so a debrief has to say which one. */
+function titleWithLeg(step) {
+  const twice = STEPS.filter((s) => s.title === step.title).length > 1
+  return twice ? `${step.title} (${step.leg.toLowerCase()})` : step.title
 }
 
 function gradeFor(score, lateCount, missedCount) {
@@ -353,6 +449,17 @@ export function describeKey(code) {
   if (code.startsWith('Numpad')) return `Num ${code.slice(6)}`
   const named = {
     Backslash: '\\',
+    IntlBackslash: '\\',
+    Slash: '/',
+    Minus: '-',
+    Equal: '=',
+    Comma: ',',
+    Period: '.',
+    Semicolon: ';',
+    Quote: "'",
+    BracketLeft: '[',
+    BracketRight: ']',
+    Backquote: '`',
     PageUp: 'Page Up',
     PageDown: 'Page Down',
     Space: 'Space',

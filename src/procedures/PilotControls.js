@@ -81,22 +81,26 @@ export class PilotControls {
     switch (bindId) {
       case 'gearToggle':
         this.gearCmd = this.gearCmd > 0.5 ? 0 : 1
+        this._interlocks()
         return this.gearCmd ? 'GEAR DOWN' : 'GEAR UP'
       case 'gearDown':
         this.gearCmd = 1
         return 'GEAR DOWN'
       case 'gearUp':
         this.gearCmd = 0
+        this._interlocks()
         return 'GEAR UP'
 
       case 'flapsToggle':
         this.flapCmd = this.flapCmd > 0.5 ? 0 : 1
+        this._interlocks()
         return this.flapCmd ? 'FLAPS DOWN' : 'FLAPS UP'
       case 'flapsDown':
         this.flapCmd = 1
         return 'FLAPS DOWN'
       case 'flapsUp':
         this.flapCmd = 0
+        this._interlocks()
         return 'FLAPS UP'
 
       case 'brakeToggle':
@@ -131,7 +135,11 @@ export class PilotControls {
         return this.sasOn ? 'SAS ON' : 'SAS OFF'
 
       case 'comms':
-        if (this.ballCalled) return null
+        if (this.ballCalled) return 'BALL ALREADY CALLED'
+        // There is no ball to call until you are looking at one. Accepting it
+        // on the downwind used up the only call of the pass, and the groove
+        // then went by without ever asking for it.
+        if (ctx.inGroove === false) return 'NO BALL YET — CALL IT IN THE GROOVE'
         this.ballCalled = true
         this.ballCallAt = ctx.simTime ?? 0
         return 'BALL CALL'
@@ -139,6 +147,19 @@ export class PilotControls {
       default:
         return null
     }
+  }
+
+  /**
+   * What cannot stay on without the thing it depends on. Arming DLC needs the
+   * flaps and the APC needs the gear, so taking either away takes them off too
+   * — otherwise the panel says ARMED for spoilers that are not available.
+   */
+  _interlocks() {
+    if (this.flapCmd < 0.5) {
+      this.dlcArmed = false
+      this.dlcNorm = 0
+    }
+    if (this.gearCmd < 0.5) this.apcEngaged = false
   }
 
   hold(bindId, down) {
@@ -154,6 +175,13 @@ export class PilotControls {
   /* =================================================================== *
    *  TRAVEL                                                             *
    * =================================================================== */
+
+  /** Whatever is on its way arrives. */
+  settle() {
+    this.gearNorm = this.gearCmd
+    this.flapNorm = this.flapCmd
+    this.hookNorm = this.hookCmd
+  }
 
   update(dt) {
     const move = (now, cmd, seconds) => {

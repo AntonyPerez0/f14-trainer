@@ -1,10 +1,10 @@
 import { Carrier } from './world/Carrier.js'
 import { RailsFlight } from './rails/RailsFlight.js'
 import { PilotControls } from './procedures/PilotControls.js'
-import { ProcedureTrainer, describeKey } from './procedures/ProcedureTrainer.js'
+import { ProcedureTrainer } from './procedures/ProcedureTrainer.js'
 import { DcsKeymap, BINDS } from './input/DcsKeymap.js'
 import { SceneRoot } from './scene/SceneRoot.js'
-import { VIEWS } from './scene/CameraRig.js'
+import { VIEWS, VIEW_NAMES } from './scene/CameraRig.js'
 import { MouseLook } from './input/MouseLook.js'
 import { TouchControls } from './input/TouchControls.js'
 import { detect } from './util/device.js'
@@ -44,6 +44,7 @@ import { RAD } from './util/units.js'
  */
 
 const guidance = new Guidance()
+guidance.onCommand = (id) => onPress(id)
 const container = document.getElementById('app')
 
 const carrier = new Carrier()
@@ -66,6 +67,9 @@ let device = null
 
 let running = false
 let paused = false
+/** The world is stopped for a reason that is not yours: see `suspended()`. */
+let contextLost = false
+let turnedAway = false
 let lastTime = 0
 let accumulator = 0
 let debriefShown = false
@@ -75,19 +79,61 @@ let debriefShown = false
  * ===================================================================== */
 
 function restart(fromLeg = 'INITIAL') {
+  // R while paused has to un-pause. Otherwise the pattern goes back to the
+  // initial, says so, and then sits there frozen looking broken.
+  setPaused(false)
   carrier.reset?.()
   rails.reset(fromLeg)
+  scene?.rig.snap()
   controls.reset({ dirty: fromLeg === 'GROOVE' })
   trainer.reset(fromLeg)
 
   // Re-arm anything still physically held. R and C are exactly what you reach
   // for while stuck holding Page Down, and a reset that forgot the key was
   // down left the throttle dead until you released and pressed it again.
-  for (const id of keymap?.heldBinds ?? []) controls.hold(id, true)
+  rearmHeld()
   guidance.hideDebrief()
   debriefShown = false
   accumulator = 0
   guidance.toast(fromLeg === 'GROOVE' ? 'IN THE GROOVE' : 'AT THE INITIAL')
+}
+
+const VIEW_BINDS = {
+  view1: VIEWS.COCKPIT,
+  view2: VIEWS.CHASE,
+  view3: VIEWS.ORBIT,
+  view4: VIEWS.LSO,
+  view5: VIEWS.PLAT,
+  view6: VIEWS.TOWER,
+}
+
+function setPaused(on) {
+  if (paused === on) return
+  paused = on
+  guidance.setPaused(on)
+  // A lever key pressed while the world was stopped was ignored. If it is still
+  // down, it counts from now.
+  if (!on) rearmHeld()
+}
+
+function rearmHeld() {
+  for (const id of [...(keymap?.heldBinds ?? []), ...(touch?.heldBinds ?? [])]) {
+    if (BINDS[id]?.held) controls.hold(id, true)
+  }
+}
+
+/**
+ * Stopped, but not paused: the graphics have gone, or the phone is upright and
+ * the TURN YOUR PHONE card is covering everything. Flying on behind either one
+ * marked you late for steps you could not see.
+ */
+const suspended = () => contextLost || turnedAway
+
+function checkOrientation() {
+  // Ask the overlay itself, so this can never disagree with the media query.
+  const el = document.getElementById('rotate')
+  turnedAway = !!el && getComputedStyle(el).display !== 'none'
+  if (turnedAway) touch?.releaseAll()
 }
 
 /* ===================================================================== *
@@ -102,28 +148,40 @@ function restart(fromLeg = 'INITIAL') {
  */
 function onPress(id) {
   switch (id) {
-    case 'view1': return scene.rig.setView(VIEWS.COCKPIT)
-    case 'view2': return scene.rig.setView(VIEWS.CHASE)
-    case 'view3': return scene.rig.setView(VIEWS.ORBIT)
-    case 'view4': return scene.rig.setView(VIEWS.LSO)
-    case 'view5': return scene.rig.setView(VIEWS.PLAT)
-    case 'view6': return scene.rig.setView(VIEWS.TOWER)
-    case 'recentre': return scene.rig.recentreLook()
+    case 'view1':
+    case 'view2':
+    case 'view3':
+    case 'view4':
+    case 'view5':
+    case 'view6':
+      scene.rig.setView(VIEW_BINDS[id])
+      return guidance.toast(VIEW_NAMES[VIEW_BINDS[id]], 0.9)
+    case 'recentre':
+      scene.rig.recentreLook()
+      return guidance.toast('VIEW RECENTRED', 0.9)
     // Three centimetres a press. The whole usable range is about twenty, and
     // the difference between seeing over the nose and seeing the top of the
     // instrument panel is under ten — so a coarse step would step straight
     // over the answer.
-    case 'seatUp': return void guidance.toast(`SEAT ${scene.rig.adjustSeat(0.03).toFixed(2)} m`)
-    case 'seatDown': return void guidance.toast(`SEAT ${scene.rig.adjustSeat(-0.03).toFixed(2)} m`)
+    case 'seatUp':
+    case 'seatDown':
+      if (!scene.rig.isCockpit) return guidance.toast('SEAT — COCKPIT VIEW ONLY', 1.4, true)
+      return guidance.toast(
+        `SEAT ${scene.rig.adjustSeat(id === 'seatUp' ? 0.03 : -0.03).toFixed(2)} m`,
+      )
     case 'restart': return restart('INITIAL')
     case 'startGroove': return restart('GROOVE')
     case 'help': return guidance.toggleHelp()
-    case 'pause':
-      paused = !paused
-      guidance.toast(paused ? 'PAUSED' : 'RUNNING')
-      return
+    // Nothing left to pause once the results are up.
+    case 'pause': return trainer.complete && !paused ? undefined : setPaused(!paused)
     default: {
-      const message = controls.press(id, { simTime: rails.time })
+      // Nothing in the aeroplane moves while it is paused, so a switch thrown
+      // now would announce itself and then visibly not happen.
+      if (paused) return guidance.toast('PAUSED — RESUME FIRST', 1.4, true)
+      const message = controls.press(id, {
+        simTime: rails.time,
+        inGroove: rails.leg.id === 'GROOVE',
+      })
       if (message) guidance.toast(message)
       if (BINDS[id]?.held) controls.hold(id, true)
     }
@@ -144,11 +202,31 @@ function onRelease(id) {
  * broken, so instead they get told exactly what the command is.
  */
 function onUnbound(code, heldMods) {
+  // Nothing is being asked of you while it is stopped or finished, so nothing
+  // you press then is a wrong key.
+  if (paused || trainer.complete) return
   const message = trainer.noteUnbound(code, heldMods)
   if (message) guidance.toast(message, 2.6, true)
-  else if (!heldMods.length && code.startsWith('Key')) {
-    guidance.toast(`${describeKey(code)} is not bound to anything`, 1.4, true)
+}
+
+/** Which buttons on the touch pad describe the way things are right now. */
+function litKeys(sys) {
+  const lit = {
+    hook: sys.hookDown,
+    sas: sys.sasOn,
+    brakeOut: sys.speedbrake,
+    brakeIn: !sys.speedbrake,
+    gearDown: sys.gearDown,
+    gearUp: !sys.gearDown,
+    flapsDown: sys.flapCmd > 0.5,
+    flapsUp: sys.flapCmd < 0.5,
+    dlc: sys.dlcArmed,
+    autoThrottle: sys.apcEngaged,
+    comms: sys.ballCalled,
+    pause: paused,
   }
+  for (const [id, view] of Object.entries(VIEW_BINDS)) lit[id] = scene.rig.view === view
+  return lit
 }
 
 /* ===================================================================== *
@@ -163,7 +241,7 @@ function frame(now) {
   const dt = Math.min(lastTime ? t - lastTime : 1 / 60, 0.25)
   lastTime = t
 
-  if (!paused) {
+  if (!paused && !suspended()) {
     // The world advances on scaled time; you advance on real time.
     const scaled = dt * trainer.timeScale
 
@@ -228,26 +306,16 @@ function frame(now) {
   scene.render()
 
   hud.draw({
-    // The DOM panels already carry the readouts and the cue, and on a phone
-    // there is not room for both. See HUD.draw.
-    compact: !!device?.touch,
-
     state: rails.state,
     camera: scene.camera,
     cockpit: scene.rig.isCockpit,
     approach: rails.leg.id === 'GROOVE' || rails.leg.id === 'APPROACH_TURN' ? approach : null,
-    pattern: {
-      phaseLabel: g.holding ? `WAITING — ${g.holdTitle}` : g.legLabel,
-      cue: g.current && !g.current.informational ? `${g.current.key ?? ''}  ${g.current.title}` : '',
-      cueUrgent: g.holding,
-    },
-    systems,
   })
 
   guidance.update(g, rails.state)
   // The trainer always knows what it wants next, which is what makes a single
   // large button a workable control surface on a phone.
-  touch?.update(g.current, g.holding)
+  touch?.update(g.current, g.overdue, litKeys(systems), systems.throttleLever)
 
   if (g.complete && !debriefShown) {
     debriefShown = true
@@ -258,6 +326,17 @@ function frame(now) {
 /* ===================================================================== *
  *  BOOT                                                                 *
  * ===================================================================== */
+
+/**
+ * Let the browser draw the progress bar before the next blocking stage. Raced
+ * against a timer, because a background tab never gets an animation frame and
+ * would wait here until somebody looked at it.
+ */
+const painted = () =>
+  new Promise((done) => {
+    requestAnimationFrame(() => setTimeout(done, 0))
+    setTimeout(done, 120)
+  })
 
 async function boot() {
   try {
@@ -273,9 +352,11 @@ async function boot() {
     )
 
     guidance.progress(0.15, 'building the world')
+    await painted()
     scene = new SceneRoot(container, device.settings)
 
     guidance.progress(0.6, 'wiring the controls')
+    await painted()
     hud = new HUD(container)
 
     keymap = new DcsKeymap({ onPress, onRelease, onUnbound }).attach(window)
@@ -293,19 +374,37 @@ async function boot() {
     // touched is no use for testing the thing it was added to test.
     if (!device.touchLocked) touch.watchForTouch(window)
 
-    bus.on('stepDone', ({ late }) => {
-      if (late) guidance.toast('CAUGHT UP', 0.9, true)
+    // On the release, not on the step. With three items outstanding the first
+    // one done is not caught up, and the world is still stopped to prove it.
+    bus.on('released', ({ legId }) => {
+      if (legId !== 'ROLLOUT') guidance.toast('CAUGHT UP', 0.9, true)
     })
+
+    // three.js restores its own state when the context comes back. What it
+    // cannot do is tell anybody why the world went white.
+    scene.canvas.addEventListener('webglcontextlost', () => {
+      contextLost = true
+      guidance.notice('GRAPHICS INTERRUPTED — RELOAD THE PAGE IF THIS STAYS')
+    })
+    scene.canvas.addEventListener('webglcontextrestored', () => {
+      contextLost = false
+      guidance.notice('')
+    })
+
+    window.addEventListener('resize', checkOrientation)
+    checkOrientation()
 
     guidance.progress(0.85, 'setting up the pattern')
     restart('INITIAL')
 
     // Attribution for the aircraft model. Required by its licence.
+    guidance.setCredit('Loading the detailed aircraft…')
     scene.modelsReady
       ?.then(({ airframeLoaded }) => {
-        if (airframeLoaded && AIRFRAME_MODEL.credit) guidance.setCredit(AIRFRAME_MODEL.credit)
+        guidance.setCredit(airframeLoaded ? AIRFRAME_MODEL.credit : '')
+        if (!airframeLoaded) guidance.toast('DETAILED AIRCRAFT UNAVAILABLE — USING THE SIMPLE ONE', 4, true)
       })
-      .catch(() => {})
+      .catch(() => guidance.setCredit(''))
 
     guidance.progress(1, 'ready')
     guidance.bootComplete()

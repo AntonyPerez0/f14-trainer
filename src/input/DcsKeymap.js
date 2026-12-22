@@ -118,12 +118,22 @@ export const BINDS = {
   // Chromium treats F1 as reserved and opens its own help centre no matter
   // what preventDefault says, so there is a second way in.
   help: { code: 'F1', altCodes: ['Slash'], mods: [], label: 'F1 or /' },
-  recentre: { code: 'Numpad5', mods: [], label: 'Num 5' },
+  // The seat and recentre keys have a second home, because most laptops have no
+  // numeric keypad at all.
+  recentre: { code: 'Numpad5', altCodes: ['Digit0'], mods: [], label: 'Num 5 or 0' },
   // Seat height, live. Every downloaded cockpit sits at a slightly different
   // height and no amount of measuring beats being able to look at it.
-  seatUp: { code: 'Numpad8', mods: [], label: 'Num 8' },
-  seatDown: { code: 'Numpad2', mods: [], label: 'Num 2' },
+  seatUp: { code: 'Numpad8', altCodes: ['Equal'], mods: [], label: 'Num 8 or =' },
+  seatDown: { code: 'Numpad2', altCodes: ['Minus'], mods: [], label: 'Num 2 or -' },
 }
+
+/** The trainer's own commands, as opposed to the aeroplane's. */
+const TRAINER_BINDS = new Set([
+  'view1', 'view2', 'view3', 'view4', 'view5', 'view6',
+  'restart', 'startGroove', 'pause', 'help', 'recentre', 'seatUp', 'seatDown',
+])
+
+export const isAircraftBind = (id) => !!BINDS[id] && !TRAINER_BINDS.has(id)
 
 const sameSet = (a, b) => a.length === b.length && a.every((m) => b.includes(m))
 
@@ -143,6 +153,27 @@ export function resolveBind(code, heldMods = []) {
     const codeMatches = bind.code === code || !!bind.altCodes?.includes(code)
     if (codeMatches && sameSet(bind.mods, heldMods)) return id
   }
+  return null
+}
+
+/**
+ * What the key SAYS, for the cases where its position is not enough.
+ *
+ * Half of Europe types a backslash with AltGr and some other key entirely, and
+ * the ball call holds the pattern until it hears one — so on a German or French
+ * keyboard the trainer stopped at the ramp and could not be finished. If the
+ * keystroke produced the character on the card, it counts.
+ *
+ * The US backslash key is left to the exact match, so that LCtrl+\ there is
+ * still nothing, as it is in DCS.
+ */
+function bindFromCharacter(code, key, mods = []) {
+  // On German, Spanish, Italian and Nordic boards the key that types '-' sits
+  // where an American one has '/', and '=' is Shift+0.
+  if (key === '-' && code === 'Slash' && !mods.length) return 'seatDown'
+  if (key === '=' && code === 'Digit0' && mods.join() === 'shift') return 'seatUp'
+  if (key === '\\' && code !== 'Backslash' && code !== 'IntlBackslash') return 'comms'
+  if (key === '?' || key === '/') return 'help'
   return null
 }
 
@@ -193,7 +224,11 @@ export class DcsKeymap {
     this._heldBinds = new Set()
     this._codeToBind = new Map()
 
-    this._onKeyDown = (e) => this.keyDown(e.code, e.repeat, e)
+    this._onKeyDown = (e) => {
+      // Space and Enter on a focused button belong to the button.
+      if ((e.code === 'Space' || e.code === 'Enter') && e.target?.closest?.('button')) return
+      this.keyDown(e.code, e.repeat, e)
+    }
     this._onKeyUp = (e) => this.keyUp(e.code)
     this._onBlur = () => this.clear()
   }
@@ -225,21 +260,53 @@ export class DcsKeymap {
     return this._heldBinds.has(bindId)
   }
 
+  /**
+   * Believe the event about which modifiers are down. Counting downs and ups
+   * loses track when both Ctrls are held and one is let go, or when a key went
+   * down before the page had focus. Tests drive this with no event at all, and
+   * then the tracked set is what there is.
+   */
+  _syncMods(event) {
+    if (typeof event?.ctrlKey !== 'boolean') return
+    const altGr = !!event.getModifierState?.('AltGraph')
+    this._heldMods.clear()
+    if (event.ctrlKey) this._heldMods.add('ctrl')
+    if (event.shiftKey) this._heldMods.add('shift')
+    if (event.altKey || altGr) this._heldMods.add('alt')
+    if (event.metaKey) this._heldMods.add('meta')
+  }
+
   keyDown(code, repeat = false, event = null) {
     if (isModifier(code)) {
       this._heldMods.add(modRole(code))
       return null
     }
-    const id = resolveBind(code, this.heldMods)
+    this._syncMods(event)
+    let id = bindFromCharacter(code, event?.key, this.heldMods) ?? resolveBind(code, this.heldMods)
+    // A letter printed somewhere else, as on AZERTY or Dvorak. Only when the
+    // physical key means nothing, so no key ever has two meanings.
+    if (!id && !bindsForKey(code).length && /^[a-z]$/i.test(event?.key ?? '')) {
+      id = resolveBind(`Key${event.key.toUpperCase()}`, this.heldMods)
+    }
 
     // Page Up, Page Down and backslash all mean something to a browser. Once a
     // key is a recognised command it stops being the browser's — and this has
     // to happen on auto-repeat too, not just the first press, or holding Page
     // Down to bring the throttles back scrolls the document from the second
     // repeat onwards.
-    if (id) event?.preventDefault?.()
+    //
+    // And a near miss on an aircraft key too. Hook then SAS with Ctrl still
+    // down is LCtrl+S, which is a slip worth a hint and not worth the browser's
+    // Save Page dialog on top of the approach.
+    const nearMiss =
+      !this._heldMods.has('meta') && bindsForKey(code).some((b) => isAircraftBind(b.id))
+    if (id || nearMiss) event?.preventDefault?.()
 
-    if (repeat) return null
+    // A repeat of a key that did nothing the first time, because Shift was
+    // still down from the boards. Shift is up now and the lever key is still
+    // being held, so it starts working — levers only, never a toggle.
+    const wokeUp = repeat && id && BINDS[id].held && !this._codeToBind.has(code)
+    if (repeat && !wokeUp) return null
 
     if (!id) {
       this.handlers.onUnbound?.(code, this.heldMods)

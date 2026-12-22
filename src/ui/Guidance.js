@@ -1,3 +1,4 @@
+import { AIRCRAFT } from '../config/constants.js'
 import { fmt, pad } from '../util/units.js'
 
 /**
@@ -49,6 +50,9 @@ export class Guidance {
       dbList: document.getElementById('db-list'),
 
       toast: document.getElementById('toast'),
+      pauseBar: document.getElementById('pausebar'),
+      notice: document.getElementById('notice'),
+      say: document.getElementById('say'),
       credits: document.getElementById('credits'),
 
       keyHelp: document.getElementById('keyhelp'),
@@ -59,7 +63,29 @@ export class Guidance {
       bootErr: document.getElementById('booterr'),
     }
 
+    /**
+     * Where the panel's own buttons send their command. Set by main.js to the
+     * same handler the keyboard uses, so a click and a keypress cannot differ.
+     * @type {(bindId: string) => void}
+     */
+    this.onCommand = () => {}
+
     document.getElementById('keyhelptoggle')?.addEventListener('click', () => this.toggleHelp())
+    for (const b of document.querySelectorAll('[data-bind]')) {
+      b.addEventListener('click', () => {
+        b.blur()
+        this.onCommand(b.dataset.bind)
+      })
+      // A browser only makes clicks out of the first finger down. With a thumb
+      // on a throttle, everything else is a second finger.
+      b.addEventListener('pointerup', (e) => {
+        if (!e.isPrimary) b.click()
+      })
+    }
+
+    // Out of the way until asked for, on a window too small to have the list,
+    // the checklist and the card all at once. The heading stays, saying how.
+    if (window.innerWidth < 1200 || window.innerHeight < 720) this.toggleHelp()
 
     this._phaseSig = ''
     this._checklistSig = ''
@@ -84,24 +110,53 @@ export class Guidance {
   bootError(err) {
     if (!this.el.bootErr) return
     this.el.bootErr.hidden = false
-    this.el.bootErr.textContent = String(err?.stack ?? err ?? 'unknown error')
+    // The stack is already in the console. What belongs on the page is what
+    // went wrong and what to do about it.
+    const detail = String(err?.message ?? err ?? 'unknown error')
+    this.el.bootErr.textContent = /webgl/i.test(detail)
+      ? 'This trainer draws in 3D and your browser would not give it a graphics context (WebGL).\n\n' +
+        'Check that hardware acceleration is switched on in the browser settings, or try another browser or device.'
+      : `Something went wrong while starting. Reload the page to try again.\n\n${detail}`
     if (this.el.bootStatus) this.el.bootStatus.textContent = 'FAILED TO START'
     if (this.el.bootBar) this.el.bootBar.style.background = '#ff4d4d'
   }
 
   toggleHelp() {
-    this.el.keyHelp?.classList.toggle('collapsed')
+    const el = this.el.keyHelp
+    if (!el) return
+    // Not on screen at all, as on a tablet with a keyboard case: then asking
+    // for it means show it, whatever state it was last left in.
+    const hidden = getComputedStyle(el).display === 'none'
+    const collapsed = el.classList.toggle('collapsed', hidden ? false : undefined)
+    el.classList.toggle('asked', !collapsed)
+    document.getElementById('keyhelptoggle')?.setAttribute('aria-expanded', String(!collapsed))
   }
 
-  /** Creative Commons attribution for the aircraft model. Licence condition. */
+  /**
+   * Paused is a state, not an event, so it stays on screen until it is over. As
+   * a toast it was gone in a second and a half, and what was left looked
+   * exactly like a trainer that had crashed.
+   */
+  setPaused(on) {
+    if (this.el.pauseBar) this.el.pauseBar.hidden = !on
+  }
+
+  /**
+   * Creative Commons attribution for the aircraft model. Licence condition.
+   *
+   * Written everywhere there is a place for it: the corner on a desktop, and
+   * the controls drawer and the debrief on a phone, which has no free corner.
+   */
   setCredit(text) {
-    if (!this.el.credits) return
-    if (!text) {
-      this.el.credits.classList.remove('show')
-      return
-    }
-    this.el.credits.textContent = text
-    this.el.credits.classList.add('show')
+    for (const el of document.querySelectorAll('#credits, .credit')) el.textContent = text ?? ''
+    this.el.credits?.classList.toggle('show', !!text)
+  }
+
+  /** Something wrong that is still wrong. Stays until it is cleared. */
+  notice(text) {
+    if (!this.el.notice) return
+    this.el.notice.textContent = text
+    this.el.notice.hidden = !text
   }
 
   toast(message, seconds = 1.6, warn = false) {
@@ -126,7 +181,7 @@ export class Guidance {
     this._card(g)
     this._strip(state, g)
 
-    this.el.holdbar?.classList.toggle('show', !!g.holding)
+    this.el.holdbar?.classList.toggle('show', !!g.overdue)
 
     if (this.el.toast?.classList.contains('show') && performance.now() / 1000 > this._toastUntil) {
       this.el.toast.classList.remove('show')
@@ -156,6 +211,7 @@ export class Guidance {
     // disorienting part of the pattern.
     const sig =
       g.legLabel +
+      `>${g.current?.id ?? ''}|` +
       g.checklist.map((c) => `${c.id}${c.done ? 1 : 0}${c.late ? 'L' : ''}`).join()
     if (sig === this._checklistSig) return
     this._checklistSig = sig
@@ -164,11 +220,11 @@ export class Guidance {
     this.el.clBrief.textContent = g.legBrief ?? ''
 
     this.el.clItems.innerHTML = ''
-    let firstOpen = true
     for (const item of g.checklist) {
       const li = document.createElement('li')
-      const isNow = !item.done && !item.optional && firstOpen
-      if (!item.done && !item.optional) firstOpen = false
+      // The arrow points at whatever the card is asking for. Working it out
+      // again here put it on a different line from the card.
+      const isNow = item.id === g.current?.id
 
       li.className = [
         item.done ? 'done' : '',
@@ -195,28 +251,33 @@ export class Guidance {
         li.appendChild(k)
       }
       this.el.clItems.appendChild(li)
+      if (isNow) this._nowItem = li
     }
+    // On the shortest phones the list still outgrows its panel. Whatever is
+    // clipped, it must not be the thing you are being asked for.
+    this._nowItem?.scrollIntoView?.({ block: 'nearest' })
+    this._nowItem = null
   }
 
   _card(g) {
     const step = g.current
     const sig =
-      `${step?.id ?? 'none'}|${g.holding ? 1 : 0}|${g.next?.id ?? '-'}|${g.legLabel}` +
+      `${step?.id ?? 'none'}|${g.overdue ? 1 : 0}|${g.complete ? 1 : 0}|${g.done}|${g.next?.id ?? '-'}|${g.legLabel}` +
       `|${step?.radio ?? ''}`
     if (sig === this._cardSig) return
     this._cardSig = sig
 
     const now = this.el.now
-    now.classList.toggle('holding', !!g.holding)
+    now.classList.toggle('holding', !!g.overdue)
 
     if (!step) {
       // Nothing outstanding in this leg. Say so plainly rather than going
       // blank, and point at whatever is coming.
       now.classList.add('info')
       now.classList.remove('optional')
-      this.el.cap.textContent = 'STAND BY'
+      this.el.cap.textContent = g.complete ? 'DONE' : 'STAND BY'
       this.el.label.textContent = g.legLabel
-      this.el.title.textContent = 'NOTHING TO DO YET'
+      this.el.title.textContent = g.complete ? 'PASS COMPLETE' : 'NOTHING TO DO YET'
       this.el.keyhint.textContent = ''
       this.el.nodcs.hidden = true
       this.el.cue.textContent = g.legBrief ?? ''
@@ -226,7 +287,7 @@ export class Guidance {
       now.classList.toggle('info', !!step.informational)
       now.classList.toggle('optional', !!step.optional)
       this.el.cap.textContent = step.key ?? 'WATCH'
-      this.el.label.textContent = g.holding
+      this.el.label.textContent = g.overdue
         ? 'WAITING FOR YOU'
         : step.informational
           ? g.legLabel
@@ -235,6 +296,7 @@ export class Guidance {
             : 'DO THIS NOW'
       this.el.title.textContent = step.title
       this.el.keyhint.textContent = step.keyHint ?? ''
+      this.el.nodcs.hidden = !step.noDcsDefault
       this.el.cue.textContent = step.cue ?? ''
       if (step.radio) {
         this.el.radio.hidden = false
@@ -243,6 +305,16 @@ export class Guidance {
         this.el.radio.hidden = true
       }
       this.el.why.textContent = step.why ?? ''
+    }
+
+    // One short line for a screen reader, not the whole card and never the
+    // numbers, which change several times a second.
+    if (this.el.say) {
+      this.el.say.textContent = [
+        this.el.label.textContent,
+        this.el.title.textContent,
+        step?.key ?? '',
+      ].join('. ')
     }
 
     // ---- the NEXT strip -------------------------------------------------
@@ -271,7 +343,10 @@ export class Guidance {
     const rows = [
       ['SPEED', `${fmt(state.kcas, 0)} kt`, false],
       ['ALT', `${fmt(state.altFt, 0)} ft`, false],
-      ['AoA', `${fmt(state.aoaUnits, 1)} u`, Math.abs(state.aoaUnits - 15) > 1.2],
+      // On speed only means something dirty and flying. Clean at 350 knots, or
+      // parked, fifteen units is not where you are supposed to be.
+      ['AoA', `${fmt(state.aoaUnits, 1)} u`, state.gearNorm > 0.5 && !state.weightOnWheels &&
+        Math.abs(state.aoaUnits - AIRCRAFT.ONSPEED_AOA_UNITS) > AIRCRAFT.AOA_DONUT_BAND],
       ['HDG', pad(state.headingDeg), false],
       ['V/S', `${fmt(state.vsFpm, 0)} fpm`, false],
       ['GEAR', posWord(state.gearNorm), state.gearNorm > 0.02 && state.gearNorm < 0.98],
@@ -284,6 +359,8 @@ export class Guidance {
       ['DLC', g?.systems?.dlcArmed ? 'ARMED' : 'OFF', !!g?.systems?.dlcArmed],
       ['AUTO THR', g?.systems?.apcEngaged ? 'ENGAGED' : 'OFF', false],
       ['SAS', g?.systems?.sasOn ? 'ON' : 'OFF', !g?.systems?.sasOn],
+      // The first of the three numbers the cross check asks you to compare.
+      ['WEIGHT', `${fmt(state.weightLbs / 1000, 1)}k lb`, false],
     ]
     const sig = rows.map((r) => r[1]).join('|') + (g?.holding ? 'H' : '')
     if (sig === this._stripSig) return
@@ -296,6 +373,8 @@ export class Guidance {
       const dd = document.createElement('dd')
       dd.textContent = v
       if (warn) dd.className = 'warn'
+      // The rows the shortest screens can do without.
+      if (MINOR_ROWS.has(k)) for (const el of [dt, dd]) el.classList.add('minor')
       this.el.strip.append(dt, dd)
     }
   }
@@ -307,14 +386,17 @@ export class Guidance {
   showDebrief(d) {
     if (!this.el.debrief) return
     this.el.debrief.classList.add('show')
+    this.el.toast?.classList.remove('show')
+    document.body.classList.add('debriefing')
     this.el.dbGrade.textContent = d.grade
     this.el.dbPct.textContent = `${d.scorePct}%  ·  ${d.onTime} of ${d.total} on time`
 
     const rows = [
       ['WIRE', d.wire ? `${d.wire}` : '—'],
       ['GROOVE', `${d.grooveTimeS.toFixed(1)} s`],
-      ['TOUCHDOWN', d.touchdownFt ? `${d.touchdownFt.y >= 0 ? '' : '-'}${Math.abs(d.touchdownFt.y).toFixed(0)} ft of centre` : '—'],
+      ['TOUCHDOWN', d.touchdownFt ? offCentre(d.touchdownFt.y) : '—'],
       ['PASS TIME', `${Math.round(d.elapsedS)} s`],
+      ['WAITED FOR YOU', `${Math.round(d.heldS)} s`],
       ['WRONG KEYS', `${d.fumbles}`],
     ]
     this.el.dbItems.innerHTML = ''
@@ -336,7 +418,16 @@ export class Guidance {
 
   hideDebrief() {
     this.el.debrief?.classList.remove('show')
+    document.body.classList.remove('debriefing')
   }
+}
+
+const MINOR_ROWS = new Set(['HDG', 'V/S', 'BRAKES', 'SWEEP', 'WEIGHT'])
+
+/** Deck Y is positive to the right of the centreline. */
+function offCentre(y) {
+  const ft = Math.round(Math.abs(y))
+  return ft === 0 ? 'on centreline' : `${ft} ft ${y > 0 ? 'right' : 'left'} of centre`
 }
 
 const posWord = (n) => (n > 0.98 ? 'DOWN' : n < 0.02 ? 'UP' : 'MOVING')

@@ -104,6 +104,16 @@ export function needsTouchControls(env) {
 }
 
 /**
+ * Is there room, and a reason, to keep the keyboard panels up alongside the
+ * on-screen buttons? A touchscreen laptop: yes. A tablet, even a big one with a
+ * trackpad case: no.
+ */
+export function roomForDesktopPanels(win = globalThis) {
+  const fine = !!win.matchMedia?.('(any-pointer: fine)')?.matches
+  return fine && (win.innerWidth ?? 0) >= 1200 && (win.innerHeight ?? 0) >= 700
+}
+
+/**
  * An explicit override, from the URL.
  *
  * `?touch=1` forces the controls on, `?touch=0` off. It exists so that a device

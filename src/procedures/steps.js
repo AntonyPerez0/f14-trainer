@@ -31,6 +31,8 @@
  *   key       bind id, or null for something you only have to notice
  *   satisfied predicate over the controls; how we know you did it
  *   hold      the pattern will not leave the leg until this is done
+ *   keep      has to STAY done until the wires: undo it and it is asked for again
+ *   stay      a check that stays on the card for the whole leg, not a few seconds
  *   optional  the chart says "if desired" — offered, never enforced
  *   cue       what to do, said the way an instructor would say it
  *   why       one line on why it matters
@@ -46,6 +48,7 @@ export const STEPS = [
     title: 'EYES ON THE BOAT',
     key: null,
     informational: true,
+    stay: true,
     cue: 'Eight hundred feet, 350 knots, up the starboard side. The wings are programming forward from 68 as you slow.',
     why: 'The break happens at the bow. Everything after it is timed off that point.',
     satisfied: () => true,
@@ -56,6 +59,7 @@ export const STEPS = [
     title: 'HOOK DOWN',
     key: 'hook',
     hold: true,
+    keep: true,
     cue: 'Hook down now, before the break — not on the downwind.',
     why: 'The chart puts it here, and there is a reason: the downwind is fifteen seconds with six other things in it. The hook is the one item you cannot recover from having forgotten.',
     satisfied: (c) => c.hookCmd > 0.5,
@@ -66,6 +70,7 @@ export const STEPS = [
     title: 'SAS ON',
     key: 'sas',
     hold: true,
+    keep: true,
     cue: 'Stability augmentation on. Pitch, roll and yaw.',
     why: 'The SAS dampers are what make the Tomcat steady enough to fly a ball. Without them the approach is a handful in exactly the regime you can least afford one.',
     satisfied: (c) => c.sasOn,
@@ -101,6 +106,7 @@ export const STEPS = [
     title: 'SPEEDBRAKE IN',
     key: 'brakeIn',
     hold: true,
+    keep: true,
     cue: 'Boards in, rolling out downwind at 600 feet.',
     why: 'Leave them out and you need far more power to hold on speed, which costs you the engine response you want at the ramp.',
     satisfied: (c) => c.speedbrakeCmd < 0.5,
@@ -121,6 +127,7 @@ export const STEPS = [
     title: 'GEAR DOWN',
     key: 'gearDown',
     hold: true,
+    keep: true,
     cue: 'Below 280 knots — gear handle down.',
     why: 'Six seconds of travel, and nothing else on the checklist can be done until it is out.',
     satisfied: (c) => c.gearCmd > 0.5,
@@ -131,6 +138,7 @@ export const STEPS = [
     title: 'SLATS AND FLAPS DOWN',
     key: 'flapsDown',
     hold: true,
+    keep: true,
     cue: 'Below 225 knots — slats and flaps extended.',
     why: 'Full flap is worth about 25 knots of approach speed. Without it there is no on-speed to fly.',
     satisfied: (c) => c.flapCmd > 0.5,
@@ -141,6 +149,7 @@ export const STEPS = [
     title: 'DLC SELECTED',
     key: 'dlc',
     hold: true,
+    keep: true,
     cue: 'Direct lift control armed. The spoilers come alive on the thumbwheel.',
     why: 'DLC moves the aeroplane up and down without changing attitude or power. It is why a Tomcat flies the ball with a thumb rather than a throttle, and it is the single most F-14 thing on this list.',
     satisfied: (c) => c.dlcArmed,
@@ -194,6 +203,7 @@ export const STEPS = [
     title: 'FLY THE TURN',
     key: null,
     informational: true,
+    stay: true,
     cue: 'Commence the turn at the abeam. The 90 is 450 to 500 feet on the doughnut; the glide slope comes to you at three quarters of a mile and 360 feet.',
     why: 'You are above the glideslope until then, which is why the ball is pegged high through the 90. Intercepting it is the manoeuvre — you do not sit on it from the abeam.',
     satisfied: () => true,
@@ -224,7 +234,9 @@ export const STEPS = [
     hold: true,
     cue: 'Touchdown — throttles to military. Do not wait to see if you caught a wire.',
     why: 'You cannot tell a trap from a bolter until the aeroplane stops. Every landing is flown as a go-around that happens to be interrupted.',
-    satisfied: (c) => c.throttle > 0.9,
+    // The push itself, not just where the lever is. Someone who ran it up to
+    // the stop on the downwind and left it there has not done this step.
+    satisfied: (c) => c.throttle > 0.9 && c.isHeld('throttleUp'),
   },
 
   /* ---- rollout --------------------------------------------------------- */

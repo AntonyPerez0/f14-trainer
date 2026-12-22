@@ -40,7 +40,7 @@ anybody noticing, which is what most of `npm test` exists to prevent.
 ## What you actually do
 
 Every item on the chart. Fourteen of them hold the pattern until you do them,
-four are checks you only have to notice, and one — the auto throttle — the
+five are checks you only have to notice, and one — the auto throttle — the
 chart marks "if desired", so the trainer offers it and never insists.
 
 | Leg | Do this | Key |
@@ -77,6 +77,20 @@ it matters. The line under it shows what is coming next, reaching into the next
 leg once the current one is clear — the useful moment to learn that the gear
 comes down on the downwind is while you are still in the break.
 
+### Done has to stay done
+
+Hook, SAS, boards, gear, flaps and DLC are watched all the way to the wires.
+Raise the gear again on the downwind and its tick comes off, the card asks for it
+again, and the pattern will not go into the groove without it. A trainer that
+ticks GEAR DOWN once and then lands you wheels up with full marks has taught you
+that the gear does not matter.
+
+The ball is called in the groove. `\` anywhere earlier tells you so, and does
+not use up the call.
+
+The three items on the rollout are asked for but never marked late: the
+aeroplane has stopped because it has landed, and there is no deadline in that.
+
 ### The hook is `LCtrl + H`
 
 Every other simulator puts the tailhook on plain `H`. DCS does not, and this
@@ -91,10 +105,10 @@ this. Press plain `H` and you get told what the command actually is.
 | `1` … `6` | Cockpit, chase, orbit, LSO platform, PLAT, tower |
 | Mouse drag | Move the view — works in **all six** |
 | Mouse wheel | Range in chase and orbit, zoom in the fixed views |
-| `Num 8` / `Num 2` | Raise / lower the seat |
-| `Num 5` | Recentre the view you are in |
+| `Num 8` / `Num 2`, or `=` / `-` | Raise / lower the seat |
+| `Num 5`, or `0` | Recentre the view you are in |
 | `R` | Fly it again from the initial |
-| `C` | Start in the groove — drill the last twenty seconds |
+| `C` | Start in the groove — drill the last half minute |
 | `P` | Pause |
 | `F1` or `/` | Show or hide the key list |
 
@@ -160,8 +174,8 @@ zoom**, because angular size is angular size.
 What is *not* on the glass is as considered as what is. The AoA indexer is a
 separate three-lamp unit on the canopy bow, up and left of the combiner, so it
 is drawn there and tracks the glass rather than sitting at a fixed screen
-position. The engineering readouts and the ball repeater are trainer aids and
-live at the edges of the screen where a kneeboard and the lens would be.
+position. The ball repeater is a trainer aid and
+lives at the edge of the screen where the lens would be.
 
 ### Why parts of the aeroplane used to vanish
 
@@ -223,15 +237,20 @@ from pointer type, screen size, cores and memory — never from the user agent
 string, which gets a touchscreen laptop wrong in one direction and a tablet with
 a keyboard wrong in the other.
 
-**Less on the glass.** On a device with on-screen controls, most of the
-screen-space HUD overlay is a second copy of something a DOM panel already says,
-competing for a screen with a third of the room. The pattern cue was the *third*
-statement of the current step — the phase strip, the card and the primary button
-all carry it — and it was drawn straight across the phase strip. The engineering
-readouts and the configuration flags are the jet strip, which is laid out to fit
-where the canvas is not: they ran under the primary button and the CONTROLS
-handle. What survives on a phone is what is not duplicated — the combiner, the
-AoA indexer and the ball. Those are instruments, not captions.
+**Less on the glass.** The HUD canvas used to carry a pattern cue and two
+columns of engineering readouts as well. All of it was a second or third copy of
+something a DOM panel already says, and most of it was drawn underneath those
+panels, on a desktop as much as on a phone. What survives is what is not
+duplicated — the combiner, the AoA indexer and the ball. Those are instruments,
+not captions. On a phone the glass itself is only 160 px across, so the airspeed
+and altitude boxes come off it too: the frame was cutting the first digit off
+each, and THE JET has both numbers whole.
+
+**Twenty-four buttons, eight by three.** Views, switches, levers and the
+trainer's own commands share one grid, with each up and down pair side by side
+and the current position of every switch lit. `PAUSE`, `RESTART`, `START IN
+GROOVE` and `RECENTRE` are there because a phone has no `P`, `R`, `C` or `Num 5`,
+and the debrief has its own two buttons for flying it again.
 
 **Pinch to zoom**, since there is no scroll wheel.
  It feeds the same per-view
@@ -240,9 +259,9 @@ are honoured without the gesture code knowing which kind of view it is looking
 at.
 
 **A layout that fits.** Every panel was pinned to a corner of a desktop window
-and sized in pixels. `.hudcheck/layout-check.mjs` drives the real markup and CSS
-through **nine real device viewports** and asserts no two panels overlap,
-nothing hangs off the screen, and every tap target clears 40×32 px.
+and sized in pixels. The layout is now worked out for phones, tablets, small
+windows and big ones, so that no two panels overlap, nothing hangs off the
+screen, and every tap target clears 40×32 px.
 
 The breakpoint that mattered was not the one you would reach for. Keyed on
 `max-width: 900px` it missed every large phone — an iPhone 15 Pro Max in
@@ -535,7 +554,7 @@ shorter than that — the vertex gradient is aliased, and whitecaps came out as
 npm test
 ```
 
-Thirteen suites, none of which need a browser, a GPU or a graphics driver:
+Fifteen suites, none of which need a browser, a GPU or a graphics driver:
 
 - **`verify.mjs`** — XML well-formedness, JS syntax, every relative import
   resolves, the rail aerodynamics still agree with the flight model, every
@@ -599,6 +618,11 @@ Thirteen suites, none of which need a browser, a GPU or a graphics driver:
   exactly the magnification when you zoom, the symbology and its labels fit
   inside the circle at every size, and the HUD disappears when the glass leaves
   the screen
+- **`test-touch.mjs`** — presses the on-screen buttons. A whole pass on the big
+  button alone, a finger that lifts after the button has changed under it, a
+  double tap, items undone after they were ticked, and keyboards that are not
+  American. The first of those is the one that mattered: every button named a
+  real binding and a phone still could not finish the pattern.
 - **`test-mobile.mjs`** — device tiering and the on-screen controls. A phone
   cannot fail loudly here: send it down the desktop path and it does not error,
   it renders at nine frames a second, which reads as "the site is slow" rather
@@ -618,10 +642,6 @@ when a number looks wrong:
   duration, ground distance, altitude and speed, the pattern geometry against
   the book, and the peak roll acceleration, pitch rate and vertical-speed step.
   This is what "does it feel like the right size" reduces to.
-- **`.hudcheck/`** — renders the HUD on its own, with no npm, no GPU and no
-  simulator around it. A display can satisfy every geometric assertion and still
-  be unreadable, so this is how you actually look at it. `python3 -m http.server
-  8811`, then open `/.hudcheck/`.
 - **`node scripts/sweep.mjs`** — flies the entire parameter space of abeam
   distance, bank angle, handover point and capture lead, and reports which
   combinations satisfy all six published limits at once. This is what produced
@@ -643,7 +663,7 @@ off an existing site as a subdomain or under a path.
 
 The short version: it is a static site. No server, no database, no build-time
 secret, and no cross-origin isolation, WASM MIME types or SharedArrayBuffer any
-more. Configs for Cloudflare Pages (`public/_headers`, `public/_redirects`),
+more. Configs for Cloudflare Pages (`public/_headers`),
 Netlify (`netlify.toml`) and Vercel (`vercel.json`) are all in the repo; pick
 one and point it at the branch.
 
@@ -686,7 +706,7 @@ src/
     aero.js         alpha solved from lift, calibrated against the JSBSim XML
     air.js          light turbulence and the burble, deterministic
   procedures/     the instructor
-    steps.js        the twelve items
+    steps.js        the twenty items
     ProcedureTrainer.js  arming, gating, the hold, the debrief
     PilotControls.js     what you can change, and how long it takes
   input/

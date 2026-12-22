@@ -41,8 +41,14 @@ export const SIM = {
    */
   RATE_HZ: 120,
   DT: 1 / 120,
-  /** Never advance more than this much wall time in one animation frame. */
-  MAX_SUBSTEPS: 12,
+  /**
+   * Never advance more than this much wall time in one animation frame.
+   *
+   * Thirty steps is the same quarter second main.js clamps a frame to. At
+   * twelve, anything slower than ten frames a second flew in slow motion while
+   * the gear and the throttle carried on at full speed.
+   */
+  MAX_SUBSTEPS: 30,
 }
 
 /* ===================================================================== *

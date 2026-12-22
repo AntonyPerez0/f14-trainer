@@ -440,9 +440,9 @@ export class Cockpit {
       return new THREE.ShapeGeometry(s)
     }
 
-    this.indexerSlow = mk(chevron(true), 0x22ff55, 0.027)
+    this.indexerSlow = mk(chevron(false), 0x22ff55, 0.027)
     this.indexerOnSpeed = mk(new THREE.RingGeometry(0.008, 0.013, 20), 0xffb02e, 0)
-    this.indexerFast = mk(chevron(false), 0xff3b30, -0.027)
+    this.indexerFast = mk(chevron(true), 0xff3b30, -0.027)
     this.indexerLights = [this.indexerSlow, this.indexerOnSpeed, this.indexerFast]
   }
 
@@ -608,10 +608,11 @@ export class Cockpit {
 
     // ---- AoA indexer ----------------------------------------------------
     const err = state.aoaUnits - AIRCRAFT.ONSPEED_AOA_UNITS
-    const live = state.gearNorm > 0.5
+    const live = state.gearNorm > 0.5 && !state.weightOnWheels
     const onSpeed = Math.abs(err) <= AIRCRAFT.AOA_DONUT_BAND
     this.indexerOnSpeed.visible = live && onSpeed
-    // Slow means high AoA: the up chevron tells you to add power.
+    // Slow means high AoA: the top chevron points DOWN, for nose down. Fast is
+    // the bottom one, pointing up. Each points the way the nose has to go.
     this.indexerSlow.visible = live && err > AIRCRAFT.AOA_DONUT_BAND * 0.6
     this.indexerFast.visible = live && err < -AIRCRAFT.AOA_DONUT_BAND * 0.6
 

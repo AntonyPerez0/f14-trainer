@@ -94,7 +94,10 @@ export class MouseLook {
       canvas.style.cursor = 'default'
     }
 
-    this._onLeave = () => {
+    this._onLeave = (e) => {
+      // A finger is captured, and lifting the other half of a pinch reports a
+      // leave of its own — which used to stop the finger still on the glass.
+      if (e.pointerType !== 'mouse') return
       this.dragging = false
       canvas.style.cursor = 'default'
     }

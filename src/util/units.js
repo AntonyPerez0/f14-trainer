@@ -63,7 +63,9 @@ export function deltaDeg(a, b) {
 
 export function fmt(v, digits = 0) {
   if (!Number.isFinite(v)) return '---'
-  return v.toFixed(digits)
+  const s = v.toFixed(digits)
+  // Never "-0": a parked aeroplane is not descending at minus nothing.
+  return Number(s) === 0 ? (0).toFixed(digits) : s
 }
 
 /** Pad an integer with leading zeros, e.g. heading 007. */

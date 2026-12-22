@@ -97,6 +97,15 @@ export class CameraRig {
   setView(view) {
     if (this.view === view) return
     this.view = view
+    this.snap()
+  }
+
+  /**
+   * Cut to the next position instead of gliding to it. For when the aeroplane
+   * has been picked up and put down somewhere else: three miles of smoothing is
+   * a flight across the sea and in through the jet.
+   */
+  snap() {
     this._initialised = false
   }
 
@@ -223,13 +232,26 @@ export class CameraRig {
   _orbitAround(centre, frameRad, dt, rate) {
     const look = this.look
     const o = orbitOffset(frameRad, look.yaw, look.pitch, look.dist)
-    this._pos.copy(centre).add(this._orbit.set(o.x, o.y, o.z))
+    // Smooth the OFFSET, never the position. The aeroplane does 180 metres a
+    // second, so a camera easing toward a point beside it is permanently behind
+    // that point: the range read 41 m when it was set to 16, the jet sat off
+    // centre, and zooming in lost it out of the side of the frame.
+    if (!this._initialised) this._orbit.set(o.x, o.y, o.z)
+    else {
+      this._orbit.set(
+        damp(this._orbit.x, o.x, rate, dt),
+        damp(this._orbit.y, o.y, rate, dt),
+        damp(this._orbit.z, o.z, rate, dt),
+      )
+    }
+    this._pos.copy(centre).add(this._orbit)
     // Never underwater, and never below the deck when close aboard. Dragging
     // the camera under the sea is a way to lose the aeroplane entirely and
     // wonder whether the trainer has crashed.
     this._pos.y = Math.max(this._pos.y, 2)
-    this._target.copy(centre)
-    this._apply(dt, rate)
+    this.camera.position.copy(this._pos)
+    this.camera.up.set(0, 1, 0)
+    this.camera.lookAt(centre)
     this.camera.fov = look.fov
     this.camera.near = look.near
   }

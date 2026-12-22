@@ -54,8 +54,8 @@ Assuming the code is in a Git repo:
 
 1. **Cloudflare dashboard → Workers & Pages → Create → Pages → Connect to Git.**
 2. Build command `npm run build`, output directory `dist`, framework preset
-   Vite. Nothing else needs setting — `public/_headers` and `public/_redirects`
-   are already in the repo and Pages reads both.
+   Vite. Nothing else needs setting — `public/_headers` is already
+   in the repo and Pages reads it.
 3. It deploys to `something.pages.dev`. Check it works there first.
 
 ## Hanging it off sortieprep.com
