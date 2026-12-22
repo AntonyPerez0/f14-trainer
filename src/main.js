@@ -91,6 +91,7 @@ function restart(fromLeg = 'INITIAL') {
   setPaused(false)
   carrier.reset?.()
   rails.reset(fromLeg)
+  scene?.rig.lookOut()
   scene?.rig.snap()
   controls.reset({ dirty: fromLeg === 'GROOVE' })
   trainer.reset(fromLeg)
@@ -274,6 +275,8 @@ function frame(now) {
     if (accumulator > SIM.DT * SIM.MAX_SUBSTEPS) accumulator = 0
 
     controls.update(dt, rails.state.weightOnWheels)
+    const note = controls.takeNote()
+    if (note) guidance.toast(note, 2.2, true)
     controls.writeInto(rails.state)
     trainer.update(dt, rails, controls)
   }
@@ -321,6 +324,7 @@ function frame(now) {
     state: rails.state,
     camera: scene.camera,
     cockpit: scene.rig.isCockpit,
+    tower: scene.rig.view === VIEWS.TOWER,
     approach: rails.leg.id === 'GROOVE' || rails.leg.id === 'APPROACH_TURN' ? approach : null,
   })
 

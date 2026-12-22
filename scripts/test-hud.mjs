@@ -99,12 +99,18 @@ console.log('\n--- everything fixed on the glass is in view ---')
     }
     truthy(all, `on ${name} the furthest is ${worst.toFixed(1)} degrees out of ${HUD_FIELD_DEG / 2}, and inside the frame`)
     truthy(f.digitPx >= 8, `with figures ${f.digitPx.toFixed(1)} px tall`)
-    const pitch = 10 * LDG.heading.perDeg * k * ppd
-    truthy(strokeWidth('23') * f.digitPx < pitch - 2, `and the heading figures do not touch (${(strokeWidth('23') * f.digitPx).toFixed(0)} px in ${pitch.toFixed(0)})`)
+    const pitch = f.headingEvery * LDG.heading.perDeg * k * ppd
+    // Half a figure of air, or two numbers side by side read as one.
+    truthy(strokeWidth('23') * f.digitPx < pitch - f.digitPx / 2, `and the heading figures, every ${f.headingEvery} degrees, stand apart (${(strokeWidth('23') * f.digitPx).toFixed(0)} px in ${pitch.toFixed(0)})`)
     truthy((f.headingY - (LDG.heading.y + 0.2) * k - d / 2) * ppd > 1, 'and stand clear of the marks under them')
     truthy(LDG.heading.y * k - HUD_DEPRESSION_DEG > 0, 'with the whole scale above the datum line, against the sky')
     void w
   }
+  // The smallest telephone there is. The figures cannot get any smaller, so there
+  // have to be fewer of them.
+  const f = fitting(pxPerDeg(VIEW_SETUP.cockpit.fov, 320))
+  const air = f.headingEvery * LDG.heading.perDeg * f.spread * pxPerDeg(VIEW_SETUP.cockpit.fov, 320) - strokeWidth('23') * f.digitPx
+  truthy(f.headingEvery === 20 && air > f.digitPx / 2, `on one of 568 x 320 the headings go up in twenties, ${air.toFixed(0)} px apart`)
   truthy(fitting(pxPerDeg(58, 1080)).spread === 1, 'on a full-size screen nothing is moved from where the aeroplane has it')
 }
 
@@ -125,6 +131,7 @@ console.log('\n--- the scales read what they say ---')
   const m = headingMarks(231)
   truthy(m.length === 7 && near(m[3].x, -LDG.heading.perDeg), 'seven heading marks, the nearest in the middle')
   truthy(m.filter((x) => x.label).map((x) => x.label).join() === '22,23,24', 'figures on the tens, two of them dropped from the front: 22 23 24')
+  truthy(headingMarks(231, 20).map((x) => x.label).filter(Boolean).join() === '22,24' && [0, 95, 268].every((d) => headingMarks(d, 20).some((x) => x.label)), 'where there is no room, every other one of them, and never none')
   truthy(headingMarks(2).some((x) => x.label === '35') && headingMarks(2).some((x) => x.label === '0'), 'and north is 0 with 35 to the left of it')
   truthy(PITCH_LINES.includes(5) && PITCH_LINES.includes(-30) && !PITCH_LINES.includes(35), 'pitch lines every five degrees to thirty, then every ten')
   truthy(bracketY(15, 15) === 0, 'on speed the E is level with the wing')
@@ -259,6 +266,12 @@ console.log('\n--- drawn, from the seat ---')
   W = 1280
   H = 720
   truthy(runs === 0, 'and no pitch line or its figures runs into the heading, at five sizes, level or banked')
+
+  // Seven degrees up puts the end of the +10 line level with 1600 ft on the scale.
+  let figure = 0
+  strokeText('+10', 0, 0, 1, (x, y, start) => (figure += start ? 1 : 0))
+  const drawn = (aglFt) => shot({ aglFt }).hud._lines.length
+  truthy(drawn(1300) - drawn(1600) === figure, 'a pitch figure that would run into the radar altitude caret is left out, and only that one')
 
   // The trainer's own box lies over the pane when you look round at the ship.
   globalThis.document = { getElementById: () => null }

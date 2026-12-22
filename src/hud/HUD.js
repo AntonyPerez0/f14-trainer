@@ -86,6 +86,7 @@ export class HUD {
    * @param {import('../rails/RailsFlight.js').RailState} ctx.state
    * @param {THREE.Camera} ctx.camera
    * @param {boolean} ctx.cockpit
+   * @param {boolean} [ctx.tower]
    * @param {object|null} ctx.approach
    */
   draw(ctx) {
@@ -94,7 +95,7 @@ export class HUD {
     g.clearRect(0, 0, this.w, this.h)
     if (!this.enabled) return
 
-    const { state, camera, cockpit, approach } = ctx
+    const { state, camera, cockpit, tower, approach } = ctx
     // Too small a window for the desktop arrangement. The same two numbers as
     // the stylesheet's small-screen query.
     this._compact = this.w <= 900 || this.h <= 560
@@ -120,7 +121,7 @@ export class HUD {
       // boxes landed underneath it.
       if (!this._compact) {
         this._tapes(g, state, {
-          cx: this.w / 2, cy: this.h / 2, w: this.w, h: this.h, offset: this._tapeOffset(),
+          cx: this.w / 2, cy: this.h / 2, w: this.w, h: this.h, offset: this._tapeOffset(), speedX: this._speedX(), tower,
         })
       }
     }
@@ -252,7 +253,7 @@ export class HUD {
    * pitch lines move past the symbol a degree for a degree and turn about it.
    * The velocity vector is laid on the world.
    */
-  _landing(at, camera, state, { spread, digitPx, smallPx, headingY, ppd }) {
+  _landing(at, camera, state, { spread, digitPx, smallPx, headingY, headingEvery, ppd }) {
     const lines = (this._lines = [])
     const dots = (this._dots = [])
     const line = (...xy) => {
@@ -277,7 +278,7 @@ export class HUD {
 
     // ---- magnetic heading --------------------------------------------------
     const H = LDG.heading
-    for (const m of headingMarks(state.headingDeg)) {
+    for (const m of headingMarks(state.headingDeg, headingEvery)) {
       if (m.deg % 10) dot(m.x, H.y)
       else fixed(m.x, H.y - 0.2, m.x, H.y + 0.2)
       if (m.label) text(m.label, m.x * K, headingY, digitPx)
@@ -298,6 +299,13 @@ export class HUD {
     text('0', (A.labelX - 0.3) * K, raltY(0) * K, digitPx, -1)
     const ay = raltY(radarAltFt(state))
     fixed(A.x - 0.85, ay + 0.27, A.x - 0.35, ay, A.x - 0.85, ay - 0.27)
+    // Where the two carets are. A figure on the end of a pitch line that lands on
+    // one reads as another digit, +10 as +107, so that figure is left out: the
+    // same number is still there on the other end of the line.
+    const digit = LDG.small
+    const carets = [[V.x + 0.35, vy], [A.x - 0.85, ay]].map(([x, y]) => [
+      x * K - digit, (y - 0.4) * K, (x + 0.5) * K + digit, (y + 0.4) * K,
+    ])
 
     // ---- the aeroplane -------------------------------------------------------
     const S = LDG.symbol
@@ -338,8 +346,9 @@ export class HUD {
         const hw = (strokeWidth(label) * tall) / 2
         const ex = Math.abs(c) * hw + (Math.abs(q) * tall) / 2
         const ey = Math.abs(q) * hw + (Math.abs(c) * tall) / 2
-        const within = (x0, y0, x, y1) => x + x0 > band[0] && x - x0 < band[2] && y1 + y0 > band[1] && y1 - y0 < band[3]
-        if (!within(0, 0, ...tip) && !within(ex, ey, tx, ty)) text(label, tx, ty, smallPx, 0, roll)
+        const within = (box, x0, y0, x, y1) => x + x0 > box[0] && x - x0 < box[2] && y1 + y0 > box[1] && y1 - y0 < box[3]
+        if (within(band, 0, 0, ...tip)) continue
+        if (![band, ...carets].some((box) => within(box, ex, ey, tx, ty))) text(label, tx, ty, smallPx, 0, roll)
       }
     }
 
@@ -412,7 +421,7 @@ export class HUD {
 
     // ---- airspeed, left --------------------------------------------------
     this._tape(g, {
-      x: cx - offset,
+      x: box.speedX ?? cx - offset,
       y: cy,
       h: tapeH,
       value: state.kcas,
@@ -445,7 +454,10 @@ export class HUD {
     const spanDeg = 18
     const tapeW = w * 0.52
     const pxPerDeg = tapeW / (spanDeg * 2)
-    const topY = cy - h * 0.40
+    const topY = this._headingY(cy - h * 0.4, 22 * scale)
+    // The tower camera holds the aeroplane high in the picture, and far off it is
+    // no bigger than a tick. Under the card the tape would lie right across it.
+    if (box.tower && this._cardFoot) return
 
     g.save()
     g.beginPath()
@@ -463,7 +475,8 @@ export class HUD {
       g.moveTo(x, topY - 6 * scale)
       g.lineTo(x, topY + (major ? 6 : 2) * scale)
       g.stroke()
-      if (major) g.fillText(pad(wrapDeg360(tick) / 10, 2), x, topY - 15 * scale)
+      // Not one that the end of the tape would cut in half: 30 is not 3.
+      if (major && Math.abs(x - cx) < tapeW / 2 - 12 * scale) g.fillText(pad(wrapDeg360(tick) / 10, 2), x, topY - 15 * scale)
     }
     g.restore()
 
@@ -552,6 +565,30 @@ export class HUD {
     return Math.min(this.w * 0.28, this.w / 2 - (this.w < 1200 ? 250 : 340))
   }
 
+  /** The airspeed tape, moved in if the checklist reaches that far. */
+  _speedX() {
+    return Math.max(this.w / 2 - this._tapeOffset(), panelEdges().list + 62)
+  }
+
+  /**
+   * How far down the heading tape goes: near the top of the picture, or under
+   * the instruction card where that is at the top too, which it is wherever
+   * there are buttons on the screen.
+   *
+   * The card is taller for some steps than for others. Once the tape has made
+   * way for the tallest it stays there, because a scale that hops about while
+   * you are reading it is worse than one that is a little low.
+   */
+  _headingY(y, above) {
+    const card = panelEdges().card
+    if (this._cardFor !== this.w * 10000 + this.h || !card) {
+      this._cardFor = this.w * 10000 + this.h
+      this._cardFoot = 0
+    }
+    if (card < this.h / 2) this._cardFoot = Math.max(this._cardFoot, card)
+    return this._cardFoot ? Math.max(y, this._cardFoot + 8 + above) : y
+  }
+
   /**
    * The three angle-of-attack lamps, for the views from outside.
    *
@@ -562,7 +599,7 @@ export class HUD {
   _indexer(g, state) {
     // Outboard of the airspeed tape. On a small screen there is no tape to sit
     // beside, so it goes by the ball.
-    const x = this._compact ? panelEdges().left + 132 : this.w / 2 - this._tapeOffset() + 34
+    const x = this._compact ? panelEdges().left + 132 : this._speedX() + 34
     const y = this._compact ? this.h - 160 : this.h / 2
     const lamps = aoaLamps(state.aoaUnits)
 
@@ -669,7 +706,11 @@ export class HUD {
     g.font = '600 10px ui-monospace, monospace'
     g.textAlign = 'center'
     g.fillStyle = DIM
-    g.fillText('BALL', cx, y + 12)
+    // Off to the side: a ball at the top of the lens comes up past here, and that
+    // is the one you want to be looking at and not through a word.
+    g.textAlign = 'left'
+    g.fillText('BALL', x + 7, y + 12)
+    g.textAlign = 'center'
     g.fillText(
       `${a.rangeToRampFt > 0 ? Math.round(a.rangeToRampFt) : 0} FT TO RAMP`,
       cx,
@@ -709,14 +750,24 @@ let edges = null
 let edgesAt = -Infinity
 function panelEdges() {
   const now = performance.now()
-  if (edges && now - edgesAt < 500) return edges
+  // The panels are laid out differently in the cockpit, so going in or out of it
+  // makes the last measurement wrong at once and not in half a second.
+  const inside = !!document.body?.classList?.contains('cockpit')
+  if (edges && edges.inside === inside && now - edgesAt < 500) return edges
   edgesAt = now
   const strip = document.getElementById('strip')?.getBoundingClientRect()
   const list = document.getElementById('checklist')?.getBoundingClientRect()
+  const card = document.getElementById('now')?.getBoundingClientRect()
   edges = {
+    inside,
     left: list?.width ? list.left : edges?.left ?? 14,
     right: strip?.width ? strip.right : edges?.right ?? window.innerWidth - 12,
     below: strip?.width ? strip.bottom : edges?.below ?? 0,
+    // Nothing remembered for these two: when they are put away, what made room
+    // for them goes back where it was.
+    list: list?.width ? list.right : 0,
+    // In the cockpit the card is down the side, with nothing to make way for it.
+    card: card?.width && !inside ? card.bottom : 0,
   }
   return edges
 }

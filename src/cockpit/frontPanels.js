@@ -288,9 +288,10 @@ function shutOff(P, s) {
     p.text('PULL', s * 217.8, -100, 5, INK, 'center', 700, 0.86)
     p.line(s * 226.6, -104, s * 226.6, -76, INK, 0.5)
     p.text('FIRE EXT SW', s * 250, -103, 3.2, INK, 'center', 700, 0.86)
-    // Turn it and the bottle goes off: a hand's worth of curved arrow.
-    p.arc(s * 246, -96, 9.5, s < 0 ? -80 : -20, s < 0 ? 20 : 80, INK, 1.4)
-    p.path([[s * 254, -96], [s * 258.4, -92], [s * 250, -91]], INK)
+    // Turn it and the bottle goes off: a curved arrow, over the top and down
+    // towards PULL on either side of the cockpit.
+    p.arc(s * 246, -96, 9.5, s < 0 ? -20 : -80, s < 0 ? 80 : 20, INK, 1.4)
+    p.path([[s * 238, -96], [s * 233.6, -92], [s * 242, -91]], INK)
   }, { bevel: 1.6 })
 }
 
@@ -339,8 +340,9 @@ function airspeed(P, x, y) {
       const t = (a(v) * Math.PI) / 180
       p.text(v / 10, Math.sin(t) * (r - 9.4), Math.cos(t) * (r - 9.4), 4.6, INK, 'center', 600, 0.8)
     }
-    p.text('KNOTS', 1.6, r - 8, 2.7, INK, 'center', 600, 0.84)
-    p.text('X 10', 2.4, r - 11.8, 2.5, INK, 'center', 600, 0.84)
+    // A little right of the middle, to be clear of the Mach figure going by.
+    p.text('KNOTS', 3.1, r - 8.4, 2.7, INK, 'center', 600, 0.84)
+    p.text('X 10', 3.3, r - 12.4, 2.5, INK, 'center', 600, 0.84)
     // Two hundred knots, where one scale hands over to the other.
     p.ticks(0, 0, mask + 0.9, r - 1.6, [200], a, INK, 1.1)
     p.ticks(0, 0, mask - 2.8, mask - 0.3, IAS_DIAL.high, a, INK, 0.4)
@@ -435,9 +437,10 @@ function leftPanel(kit, D) {
       p.numbers(0, 0, r - 9, [-4000, -2000, -1000, 1000, 2000, 4000], a, 5.4, (v) => String(Math.abs(v) / 1000))
       p.numbers(0, 0, r - 8.4, [-500, 500], a, 4.2, () => '.5')
       p.text('6', r - 8, 0, 5.4, INK, 'center', 700)
-      p.text('UP', -9, 5.2, 3.2)
-      p.text('DOWN', -7.6, -5.2, 3)
-      p.text('1000 FT\nPER MIN', 9.4, 0, 2)
+      p.text('UP', -17.4, 6, 3)
+      p.text('DOWN', -15.6, -6, 3)
+      // Above the middle, where neither the hub nor the tail gets in front of it.
+      p.text('1000 FT PER MIN', 1.4, 6.4, 1.9, INK, 'center', 600, 1)
     }, { cut: 7 })
     needle(P, x, y, ID.VVI, r - 3, { w: 1.8 })
   }
@@ -476,15 +479,15 @@ function leftPanel(kit, D) {
     const [x, y, r] = [-175, -249, 38]
     inst(P, x, y, 86, 86, r, (p) => {
       const a = (v) => v * 36
-      p.ticks(0, 0, r - 4.2, r - 0.5, range(0, 9.8, 0.2), a, INK, 0.45)
+      p.ticks(0, 0, r - 4.2, r - 0.5, range(0.5, 9.5, 1), a, INK, 0.6)
       p.ticks(0, 0, r - 6.6, r - 0.5, range(0, 9, 1), a, INK, 1.1)
       p.numbers(0, 0, r - 11.4, range(0, 9, 1), a, 7)
       p.text('ALT', 9, 15, 4)
       p.rect(-15.6, 0, 25.4, 9.6, INK, 0.6)
       p.rect(-20.6, 0, 14.4, 8.2, '#050606', 0.4)
       p.rect(-8.6, 0, 8.6, 15.4, INK, 0.6)
-      p.text('1000 FT', -17.6, -7, 2.3)
-      p.text('100 FT', -7, 10, 2.4)
+      p.text('1000 FT', -17.8, -6.3, 1.9)
+      p.text('100 FT', -7.4, -10.2, 1.9)
       p.rect(14.4, -4.2, 15, 6.6, '#000', 0.4)
       p.frame(14.4, -4.2, 15, 6.6, '#55595a', 0.3, 0.4)
       ;[...'2992'].forEach((c, i) => p.text(c, 9.2 + i * 3.5, -4.2, 4.4, INK, 'center', 700))
@@ -495,8 +498,16 @@ function leftPanel(kit, D) {
     P.wheel(x - 8.6, y, ID.ALT100, D.light, 7.2, 14, T + 0.3)
     needle(P, x, y, ID.ALT, r - 5, { w: 2.2, z: 1.6, tail: 0 })
     P.knob(x - 36, y - 36, 5.4, 10, { h: 13 })
-    P.art((p) => p.text('RESET\n\nSTBY', x + 34, y - 28, 1.9))
-    P.make((B) => B.move(x + 38, y - 37, T, () => B.with(S.knob, () => B.box(9, 3, 7, 0.8))))
+    // The lever hangs over the bottom corner of the case, with a word for each
+    // way it goes: along the edge to the left of it, and down the side above.
+    P.art((p) => {
+      p.text('RESET', x + 26.4, y - 40.2, 2.1, INK, 'center', 700)
+      ;[...'STDBY'].forEach((c, i) => p.text(c, x + 40.9, y - 17.4 - i * 2.4, 1.9, INK, 'center', 700))
+    })
+    P.make((B) => B.move(x + 36.4, y - 33.6, T, () => B.with(S.knob, () => {
+      B.lathe([[3.1, 0], [3.1, 8.6], [2.5, 9.4], [0, 9.4]], 12)
+      B.move(0, -6, 5, () => B.slab(3.8, 12, 4.4, 0.8))
+    })))
   }
   placard(P, -1, 'LAND', ['ARMT', 'FUEL', 'HOOK', 'ANTI SKID', 'WINGS', 'WHEELS', 'FLAPS', 'AUTO PILOT', 'AUTO THROT', 'DLC', 'HARNESS'])
   P.finish(leaning(PANEL))
@@ -534,8 +545,10 @@ function rightPanel(kit, D) {
   P.art((p) => screws(p, [131, -114, 2.4], [215, -4, 2.4], [306, -128, 2.4], [398, -150, 2.4], [398, -286, 2.4], [131, -200, 2.4], [310, -198, 2.4], [390, -200, 2.4]))
   shutOff(P, 1)
 
-  // Wing sweep. The bar stands on the aft end of the scale and reaches up to
-  // where the wings are; the pointer beside it is where the schedule has them.
+  // Wing sweep. Both bars stand on the aft end of the scale: the outboard one
+  // reaches up to where the wings are told to be, the one beside the figures to
+  // where they are. The pointer is the programme, which with the handle left in
+  // AUTO is the same thing as what they are told.
   {
     const [x, y, w, h] = [180, -57, 46, 114]
     const [y0, H] = [y - 49, 88]
@@ -555,10 +568,10 @@ function rightPanel(kit, D) {
         p.text([...t].join('\n'), x + 13.8, yy, 2.7, t === 'AUTO' ? '#e8eadf' : '#1b1e20', 'center', 700, 0.9)
       })
     }, { bevel: 1.4 })
-    bar(P, x - 9.6, y0, 2.8, H, ID.SWEEP, 9.5)
+    bar(P, x - 9.6, y0, 2.8, H, ID.SWEEP_CMD, 9.5)
     bar(P, x - 4.4, y0, 2.8, H, ID.SWEEP, 9.5)
     P.make((B, L) =>
-      L.live(LIVE.SLIDE, ID.SWEEP, H / 1000, [0, 1, 0], true, () =>
+      L.live(LIVE.SLIDE, ID.SWEEP_CMD, H / 1000, [0, 1, 0], true, () =>
         L.with(S.needle, () => L.poly([[x - 16.4, y0 + 2.6, 9.7], [x - 16.4, y0 - 2.6, 9.7], [x - 11.8, y0, 9.7]], [0, 0, 1])),
       ),
     )
@@ -864,7 +877,6 @@ function rightKnee(kit, D) {
     needle(P, x, y, ID.G_MIN, r - 6, { w: 1.1, z: 0.9, tail: 0, cap: 0 })
     needle(P, x, y, ID.G_MAX, r - 6, { w: 1.1, z: 1.2, tail: 0, cap: 0 })
     needle(P, x, y, ID.G, r - 3, { w: 1.7, z: 1.6 })
-    P.art((p) => p.text('PUSH\nTO SET', x - 21, y - 17, 1.5))
     P.knob(x - 25, y - 25, 4, 0, { h: 12 })
   }
   {
@@ -1313,7 +1325,10 @@ function surfaces(P, D, x, y, k) {
   ;[[-19, ID.SPLR_LO], [-9, ID.SPLR_LI], [9, ID.SPLR_RI], [19, ID.SPLR_RO]].forEach(([dx, id]) => P.wheel(x + dx * k, y + 15.6 * k, id, D.spoiler, 7.4 * k, 7 * k, T + 0.3))
   needle(P, x - 23 * k, y - 8 * k, ID.STAB_L, 14.6 * k, { w: 1.6, z: 0.9 })
   needle(P, x - 23 * k, y - 8 * k, ID.STAB_R, 11 * k, { w: 1.6, z: 1.3, cap: 0 })
-  needle(P, x + 22 * k, y + 4 * k, ID.RUDDER, 17 * k, { w: 1.5, tail: 0 })
+  // One each for the left and the right rudder. They hang from one hub and here
+  // they always agree, so the one behind is the broader or it would never show.
+  needle(P, x + 22 * k, y + 4 * k, ID.RUDDER, 14 * k, { w: 2.5, z: 0.9, tail: 0, cap: 0 })
+  needle(P, x + 22 * k, y + 4 * k, ID.RUDDER, 17 * k, { w: 1.5, z: 1.4, tail: 0 })
 }
 
 /* ------------------------------------------------------------------ *

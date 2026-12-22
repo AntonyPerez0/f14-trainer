@@ -86,8 +86,9 @@ export class Guidance {
     // Out of the way until asked for, on a window too small to have the list,
     // the checklist and the card all at once. The heading stays, saying how. In
     // the cockpit the three share one column, and the stylesheet opens the list
-    // over the other two at the same height.
-    if (window.innerWidth < 1200 || window.innerHeight < 860) this.toggleHelp()
+    // over the other two at the same height: left open beside them on a 1080 px
+    // screen, its end, the trainer's own keys, was cut off and nothing said so.
+    if (window.innerWidth < 1200 || window.innerHeight < 1320) this.toggleHelp()
 
     this._phaseSig = ''
     this._checklistSig = ''
@@ -285,7 +286,7 @@ export class Guidance {
     const step = g.current
     const sig =
       `${step?.id ?? 'none'}|${g.overdue ? 1 : 0}|${g.complete ? 1 : 0}|${g.done}|${g.next?.id ?? '-'}|${g.legLabel}` +
-      `|${step?.radio ?? ''}`
+      `|${step?.radio ?? ''}|${step?.title ?? ''}`
     if (sig === this._cardSig) return
     this._cardSig = sig
 

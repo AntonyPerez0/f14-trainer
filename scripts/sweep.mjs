@@ -23,21 +23,21 @@ import { NM_TO_FT } from '../src/util/units.js'
 const turnLeg = LEGS.find((l) => l.id === 'APPROACH_TURN')
 const dwLeg = LEGS.find((l) => l.id === 'DOWNWIND')
 
-function fly({ abeamNm, bankDeg, blendMaxDeg, blendBelowDeg, leadFt }) {
+function fly({ abeamNm, bankDeg, blendMaxDeg, blendBelowDeg, easeOut }) {
   // The legs are module-level constants, so poke them for the duration of the
   // run and put them back. Ugly, and much less ugly than parameterising four
   // files to answer one question.
   const savedBank = turnLeg.guidance.bankDeg
   const savedBlendMax = turnLeg.guidance.blendMaxBankDeg
   const savedBlendBelow = turnLeg.guidance.blendToCentrelineBelowDeg
-  const savedLead = turnLeg.guidance.captureLeadFt
+  const savedEase = turnLeg.guidance.easeOut
   const savedOrigin = dwLeg.guidance.originFt
   const savedAbeam = PATTERN.DOWNWIND_ABEAM_DISTANCE_NM
 
   turnLeg.guidance.bankDeg = bankDeg
   turnLeg.guidance.blendMaxBankDeg = blendMaxDeg
   turnLeg.guidance.blendToCentrelineBelowDeg = blendBelowDeg
-  turnLeg.guidance.captureLeadFt = leadFt
+  turnLeg.guidance.easeOut = easeOut
   dwLeg.guidance.originFt = [0, -abeamNm * NM_TO_FT]
   PATTERN.DOWNWIND_ABEAM_DISTANCE_NM = abeamNm
 
@@ -100,7 +100,7 @@ function fly({ abeamNm, bankDeg, blendMaxDeg, blendBelowDeg, leadFt }) {
     bankDeg,
     blendMaxDeg,
     blendBelowDeg,
-    leadFt,
+    easeOut,
     downwindS: (mark.DOWNWIND_end ?? 0) - (mark.DOWNWIND_start ?? 0),
     turnS: (mark.APPROACH_TURN_end ?? 0) - (mark.APPROACH_TURN_start ?? 0),
     grooveS: (mark.GROOVE_end ?? 0) - (mark.GROOVE_start ?? 0),
@@ -117,7 +117,7 @@ function fly({ abeamNm, bankDeg, blendMaxDeg, blendBelowDeg, leadFt }) {
   turnLeg.guidance.bankDeg = savedBank
   turnLeg.guidance.blendMaxBankDeg = savedBlendMax
   turnLeg.guidance.blendToCentrelineBelowDeg = savedBlendBelow
-  turnLeg.guidance.captureLeadFt = savedLead
+  turnLeg.guidance.easeOut = savedEase
   dwLeg.guidance.originFt = savedOrigin
   PATTERN.DOWNWIND_ABEAM_DISTANCE_NM = savedAbeam
   return out
@@ -130,9 +130,9 @@ for (const abeamNm of [1.2, 1.24, 1.28, 1.32]) {
   for (const bankDeg of [22, 22.5, 23, 23.5, 24]) {
     for (const blendMaxDeg of [26, 27, 28, 29]) {
       for (const blendBelowDeg of [70, 75, 80]) {
-        for (const leadFt of [2800, 3500, 4200, 5000]) {
+        for (const easeOut of [1, 1.11, 1.22, 1.33]) {
           try {
-            results.push(fly({ abeamNm, bankDeg, blendMaxDeg, blendBelowDeg, leadFt }))
+            results.push(fly({ abeamNm, bankDeg, blendMaxDeg, blendBelowDeg, easeOut }))
           } catch {
             /* a combination that cannot fly is simply not a candidate */
           }
@@ -163,7 +163,7 @@ const good = results.filter(inBook)
 
 console.log(`\n${results.length} combinations flown, ${good.length} inside every published limit\n`)
 console.log(
-  ' abeam  bank  blend  hand  lead   dwind  turn  GROOVE   90alt  3/4mi  wire  lineup',
+  ' abeam  bank  blend  hand  ease   dwind  turn  GROOVE   90alt  3/4mi  wire  lineup',
 )
 console.log(` ${'-'.repeat(78)}`)
 
@@ -177,7 +177,7 @@ for (const r of good.slice(0, 20)) {
   console.log(
     ` ${r.abeamNm.toFixed(2)}  ${r.bankDeg.toFixed(1).padStart(4)}° ` +
       `${r.blendMaxDeg.toString().padStart(4)}° ${r.blendBelowDeg.toString().padStart(4)}° ` +
-      `${(r.leadFt / 1000).toFixed(1)}k  ` +
+      `${r.easeOut.toFixed(2)}  ` +
       `${r.downwindS.toFixed(1).padStart(5)}s ${r.turnS.toFixed(1).padStart(5)}s ` +
       `${r.grooveS.toFixed(1).padStart(6)}s  ${r.ninetyAlt.toFixed(0).padStart(4)}ft  ` +
       `${r.altAt34.toFixed(0).padStart(5)}ft  ` +
@@ -191,7 +191,7 @@ if (!good.length) {
   for (const r of results.slice(0, 12)) {
     console.log(
       `  ${score(r)}/6  abeam ${r.abeamNm} bank ${r.bankDeg} blend ${r.blendMaxDeg}/${r.blendBelowDeg} ` +
-        `lead ${r.leadFt}: groove ${r.grooveS.toFixed(1)}s, 90 ${r.ninetyAlt.toFixed(0)}ft, ` +
+        `ease ${r.easeOut}: groove ${r.grooveS.toFixed(1)}s, 90 ${r.ninetyAlt.toFixed(0)}ft, ` +
         `3/4mi ${r.altAt34.toFixed(0)}ft, ${r.wire} wire, lineup ${r.lineupFt.toFixed(1)}ft` +
         `   [misses: ${misses(r)}]`,
     )

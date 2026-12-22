@@ -1,4 +1,5 @@
 import { AIRCRAFT } from '../config/constants.js'
+import { autoSweepDeg } from '../rails/aero.js'
 import { clamp, deltaDeg, wrapDeg360 } from '../util/units.js'
 import { aoaLamps } from './indexer.js'
 import { LIVE_SLOTS } from './pitMaterial.js'
@@ -12,7 +13,7 @@ import { LIVE_SLOTS } from './pitMaterial.js'
  */
 
 const names = [
-  'IAS', 'MACHR', 'ALT', 'ALT10K', 'ALT1K', 'ALT100', 'VVI', 'RALT', 'L_RALTOFF', 'AOA', 'SWEEP',
+  'IAS', 'MACHR', 'ALT', 'ALT10K', 'ALT1K', 'ALT100', 'VVI', 'RALT', 'L_RALTOFF', 'AOA', 'SWEEP', 'SWEEP_CMD',
   'RPM_L', 'RPM_R', 'EGT_L', 'EGT_R', 'FF_L', 'FF_R', 'FUEL10K', 'FUEL1K', 'FUEL100', 'FUEL_L', 'FUEL_R',
   'CARD', 'SHIP', 'DME100', 'DME10', 'DME1', 'ROLL', 'PITCH', 'COMPASS', 'GEAR_N', 'GEAR_M', 'FLAP', 'SLAT', 'BRAKE', 'HOOK',
   'SEC', 'MIN', 'HOUR', 'HYD_C', 'HYD_F', 'OIL_L', 'OIL_R', 'NOZ_L', 'NOZ_R', 'CABIN', 'G', 'G_MAX', 'G_MIN',
@@ -85,7 +86,9 @@ export const IAS_DIAL = {
   fifties: steps(200, 650, 50),
   figures: steps(200, 600, 100),
   mach: [...steps(0.3, 1, 0.02), ...steps(1.05, 2.4, 0.05)],
-  machFigures: [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.4],
+  // The figures start at .4: a .3 would be at two hundred knots at sea level,
+  // half under the end of the fixed rim, and all that shows of it is a hook.
+  machFigures: [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.4],
   /**
    * Edge of the mask, and half the window in it: wide enough that there is
    * always a figure to read from, and not so wide that half of the next one is
@@ -162,7 +165,11 @@ export function readLive(out, ctx, mem) {
   set('L_RALTOFF', agl > 5000 ? 1 : 0)
   set('AOA', TAPE.aoa(n(s.aoaUnits)))
   // The bar stands on the aft end of the scale: spread wings, long bar.
-  set('SWEEP', clamp(1 - TAPE.sweep(n(s.sweepDeg)), 0.03, 0.998))
+  const bar = (deg) => clamp(1 - TAPE.sweep(deg), 0.03, 0.998)
+  set('SWEEP', bar(n(s.sweepDeg)))
+  // Where the computer wants them. The screwjacks take seconds to catch up, and
+  // while they do the two bars stand apart: that is how you know they are coming.
+  set('SWEEP_CMD', bar(autoSweepDeg(n(s.mach))))
 
   // The two engines are never quite the same engine.
   const thr = clamp(n(systems.throttleLever ?? s.throttleNorm), 0, 1)
@@ -269,18 +276,11 @@ export function readLive(out, ctx, mem) {
   lit('L_ON', live && lamps.on)
   lit('L_FAST', live && lamps.fast)
   // AUTO THROT is not a light that says it is on. It comes up for ten seconds
-  // when the system lets go by itself, which here is the wheels coming up, or
-  // the weight coming on them. Being put back to the start of the pattern is
-  // neither: nothing let go, it is a different pass.
-  const wow = !!s.weightOnWheels
-  if (demand > 0.5 || (mem.wow && !wow)) {
-    mem.apc = false
-    mem.apcOff = -Infinity
-  }
-  if (mem.apc && !systems.apcEngaged && (wow || !systems.gearDown)) mem.apcOff = mem.t
-  mem.apc = !!systems.apcEngaged
-  mem.wow = wow
-  lit('L_ATHR', mem.t - mem.apcOff < 10)
+  // when the system lets go other than by its own switch: the levers forced
+  // against it, the wheels coming up, the weight coming on them. Only the
+  // controls know which it was and how long ago, so they say both. Counted in
+  // here it would start late, because this stands still in the outside views.
+  lit('L_ATHR', !!systems.apcDropped && n(systems.apcDroppedS) < 10)
   lit('L_SASP', !systems.sasOn)
   lit('L_SASR', !systems.sasOn)
   lit('L_SASY', !systems.sasOn)
@@ -298,7 +298,9 @@ export function readLive(out, ctx, mem) {
   const cautions = ['L_SASP', 'L_FLAP'].reduce((m, id, i) => m | (out[ID[id]] ? 1 << i : 0), 0)
   lit('L_MASTER', cautions && mem.blink)
   lit('L_HOOK', systems.hookDown ? n(s.hookNorm) < 0.98 : n(s.hookNorm) > 0.02)
-  lit('L_LOWALT', agl < SET.lowAltFt && !s.weightOnWheels)
+  // Under the bug is under the bug, on the deck as well: the set has no way to
+  // know what the wheels are doing.
+  lit('L_LOWALT', agl < SET.lowAltFt)
   set('L_SCREEN', 1)
   const ease = (key, to) => {
     mem.sw[key] = (mem.sw[key] ?? to) + (to - (mem.sw[key] ?? to)) * Math.min(1, n(ctx.dt) * 18)
@@ -309,4 +311,4 @@ export function readLive(out, ctx, mem) {
   ease('SW_ISOL', systems.gearDown ? -1 : 1)
 }
 
-export const newMemory = () => ({ t: 0, blink: true, hyd: 3000, sw: {}, apc: false, apcOff: -Infinity })
+export const newMemory = () => ({ t: 0, blink: true, hyd: 3000, sw: {} })

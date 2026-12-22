@@ -394,6 +394,131 @@ console.log('\n--- "if desired" means exactly that ---')
   truthy(taken.trainer.progress['td-power'].done, 'and full power at touchdown works without it')
 }
 
+console.log('\n--- what lets go by itself ---')
+{
+  // Three seconds of a lever held, or anything else, with nobody on the ground.
+  const run = (c, seconds, onDeck = false) => {
+    for (let i = 0; i < seconds / DT; i++) c.update(DT, onDeck)
+  }
+  const c = new PilotControls()
+  c.reset({ dirty: true })
+  const at = (rpm) => (c.throttle = (rpm - 62) / 38)
+
+  for (const rpm of [62, 74, 91, 100]) {
+    at(rpm)
+    const said = c.press('autoThrottle')
+    truthy(!c.apcEngaged && /POWER FIRST/.test(said), `auto throttle stays out at ${rpm}% rpm ("${said}")`)
+  }
+  for (const rpm of [76, 83, 89]) {
+    at(rpm)
+    c.press('autoThrottle')
+    truthy(c.apcEngaged, `and goes in at ${rpm}%`)
+    c.press('autoThrottle')
+    truthy(!c.apcEngaged && !c.apcDropped, 'taken out by hand, it has not dropped out')
+  }
+
+  c.press('autoThrottle')
+  run(c, 5)
+  truthy(c.apcEngaged && !c.takeNote(), 'left alone it stays in')
+  c.hold('throttleUp', true)
+  run(c, 0.05)
+  truthy(!c.apcEngaged && c.snapshot.apcDropped, 'move the levers and it lets go, and says it dropped')
+  truthy(/AUTO THROTTLE OFF/.test(c.takeNote()) && !c.takeNote(), 'once, in words')
+  truthy(!!c.press('autoThrottle') && !c.apcEngaged, 'it will not go in against a moving lever')
+  c.hold('throttleUp', false)
+  c.press('autoThrottle')
+  truthy(c.apcEngaged && !c.apcDropped, 'putting it back clears that')
+  run(c, 0.1, true)
+  truthy(!c.apcEngaged && c.apcDropped, 'the wheels touching let go of it too')
+  truthy(!c.dlcArmed && c.press('dlc') === 'NOT ON DECK', 'and DLC is off on deck, and stays off')
+  c.reset()
+  truthy(!c.apcDropped, 'a restart clears it')
+
+  c.reset({ dirty: true })
+  c.hold('throttleUp', true)
+  run(c, 0.5)
+  truthy(c.dlcArmed, 'DLC stays in with the power up')
+  run(c, 1)
+  truthy(!c.dlcArmed && /DLC OFF/.test(c.takeNote()), 'and drops out at military')
+  truthy(/POWER FIRST/.test(c.press('dlc')) && !c.dlcArmed, 'where it will not arm')
+}
+
+console.log('\n--- a switch that will not take is never what you are asked for ---')
+{
+  // The big button on a phone has one command on it. If that command cannot work
+  // where the levers are, there is nothing left on the screen that can.
+  const drive = (leg, setup, upTo) => {
+    const carrier = new Carrier()
+    const controls = new PilotControls()
+    const trainer = new ProcedureTrainer()
+    const rails = new RailsFlight(carrier, (id) => trainer.canLeaveLeg(id))
+    rails.reset(leg)
+    controls.reset({ dirty: leg === 'GROOVE' })
+    trainer.reset(leg)
+    const asked = []
+    setup(controls, trainer)
+    for (let i = 0; i < 300 / DT && !upTo({ rails, controls, trainer }); i++) {
+      const g = trainer.snapshot(rails, controls)
+      const id = g.current?.bindId
+      if (id && asked.at(-1) !== g.current.title) asked.push(g.current.title)
+      for (const h of ['throttleUp', 'throttleDown']) controls.hold(h, h === id)
+      if (id && !BINDS[id].held) controls.press(id, { simTime: rails.time, inGroove: rails.leg.id === 'GROOVE' })
+      carrier.update(DT * trainer.timeScale)
+      rails.step(DT * trainer.timeScale)
+      controls.update(DT, rails.state.weightOnWheels)
+      trainer.update(DT, rails, controls)
+    }
+    return { rails, controls, trainer, asked }
+  }
+
+  // Everything done but the two switches, with the levers against the stop. The
+  // checks have had their time: this leg is started a long way down.
+  const atMilitary = (c, trainer) => {
+    c.hookCmd = c.gearCmd = c.flapCmd = 1
+    c.sasOn = true
+    c.throttle = 1
+    for (const s of STEPS_BY_LEG.DOWNWIND) if (s.informational) trainer.progress[s.id].done = true
+  }
+  const a = drive('DOWNWIND', atMilitary, ({ controls }) => controls.apcEngaged)
+  truthy(a.controls.dlcArmed && a.controls.apcEngaged, 'from military: DLC and then the auto throttle both go in')
+  const nth = (title) => a.asked.indexOf(title)
+  truthy(
+    nth('POWER BACK FOR DLC') >= 0 && nth('POWER BACK FOR DLC') < nth('DLC SELECTED'),
+    `the levers are asked for first (${a.asked.join(', ')})`,
+  )
+  truthy(a.asked.includes('POWER BACK FOR AUTO THROTTLE'), 'and again for the auto throttle')
+
+  // Power on over the ramp, before the wheels are down, with the ball called.
+  const b = drive('GROOVE', () => {}, ({ rails, controls }) => controls.ballCalled && rails.nav.toTouchdownFt < 600)
+  let held = 0
+  const { rails, controls, trainer } = b
+  controls.hold('throttleUp', true)
+  for (let i = 0; i < 20 / DT && !rails.isComplete && rails.leg.id !== 'ROLLOUT'; i++) {
+    rails.carrier.update(DT * trainer.timeScale)
+    rails.step(DT * trainer.timeScale)
+    controls.update(DT, rails.state.weightOnWheels)
+    trainer.update(DT, rails, controls)
+    if (trainer.holding) held++
+  }
+  truthy(!controls.dlcArmed, 'full power before the wheels touch takes DLC out')
+  truthy(held === 0 && rails.leg.id === 'ROLLOUT', 'and the pass does not stop to ask for it back')
+  truthy(rails.wire === 3 && trainer.debrief(rails).late.length === 0, 'nor mark it late')
+}
+
+console.log('\n--- the card stops asking for what is done ---')
+{
+  const rails = new RailsFlight(new Carrier())
+  rails.reset('GROOVE')
+  const controls = new PilotControls()
+  controls.reset({ dirty: true })
+  const trainer = new ProcedureTrainer()
+  trainer.reset('GROOVE')
+  truthy(/Call it/.test(trainer.snapshot(rails, controls).legBrief), 'the groove says to call the ball')
+  controls.press('comms', { inGroove: true })
+  trainer.update(DT, rails, controls)
+  truthy(!/Call it/.test(trainer.snapshot(rails, controls).legBrief), 'until it has been called')
+}
+
 console.log('\n--- the ball call says what kind of approach it is ---')
 {
   // "Call side number, Tomcat, ball/clara, state, TYPE APPROACH." The type

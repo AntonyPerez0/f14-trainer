@@ -19,6 +19,7 @@
  * rolls out of the break.
  */
 
+import { CameraRig } from '../src/scene/CameraRig.js'
 import {
   CONTROL,
   GLANCE,
@@ -262,6 +263,15 @@ console.log('\n--- the dials are in the picture, and so is the ship ---')
   truthy(back.pitch === was.pitch && back.yaw === was.yaw && back.fov === was.fov, 'coming up again is exactly where you were')
   truthy(makeGlance({ ...out, fov: 36 }).fov === 36 && down.near === out.near, 'and a glance never zooms you out')
   truthy(between(out, makeGlance(out), 1).pitch === GLANCE.pitch, 'all the way down is all the way down')
+}
+
+console.log('\n--- a new pass starts with the head up ---')
+{
+  const rig = new CameraRig(16 / 9)
+  rig.toggleGlance()
+  rig._glanceK = 1
+  rig.lookOut()
+  truthy(!rig.glancing && rig._glanceK === 0, 'restart does not begin the initial looking at the gauges')
 }
 
 console.log('\n--- limits hold ---')

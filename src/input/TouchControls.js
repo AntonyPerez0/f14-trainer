@@ -437,7 +437,7 @@ export class TouchControls {
     const lbl = holding
       ? `WAITING — ${verb}`
       : step?.optional
-        ? 'IF DESIRED'
+        ? `IF DESIRED${BINDS[bind]?.held ? ' — PRESS AND HOLD' : ''}`
         : hasKey
           ? verb
           : step

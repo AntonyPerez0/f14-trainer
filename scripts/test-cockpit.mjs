@@ -36,6 +36,7 @@ import { OPENING, inOpening, raltY } from '../src/hud/combiner.js'
 import { IAS_DIAL, ID, SCALE, newMemory, radarAltFt, readLive } from '../src/cockpit/instruments.js'
 import { Pen } from '../src/cockpit/PanelAtlas.js'
 import { LIVE, LIVE_SLOTS } from '../src/cockpit/pitMaterial.js'
+import { PilotControls } from '../src/procedures/PilotControls.js'
 import { coamingRim } from '../src/cockpit/shell.js'
 import { FUSELAGE_TUB, EYE_LOCAL } from '../src/scene/F14Model.js'
 
@@ -392,23 +393,46 @@ console.log('\n--- the instruments say what the aeroplane is doing ---')
     const dark = live[ID.L_ON]
     readLive(live, ctx(1), mem)
     truthy(dark === 0 && live[ID.L_ON] === 1, 'with the hook still up the indexer flashes; with it down it is steady')
-    readLive(live, { state, systems: { ...systems, apcEngaged: true }, dt: 0.016 }, mem)
-    readLive(live, { state, systems: { ...systems, apcEngaged: false }, dt: 0.016 }, mem)
-    const byHand = live[ID.L_ATHR]
-    readLive(live, { state, systems: { ...systems, apcEngaged: true }, dt: 0.016 }, mem)
-    readLive(live, { state, systems: { ...systems, apcEngaged: false, gearDown: false }, dt: 0.016 }, mem)
-    truthy(!byHand && live[ID.L_ATHR] === 1, 'AUTO THROT lights when it lets go by itself and not when you switch it off')
-    // Down on the deck with it in: the weight on the wheels is what lets go.
-    const aft = { ...newMemory(), blink: true }
-    const go = (st, sy) => {
-      readLive(live, { state: { ...state, ...st }, systems: { ...systems, ...sy }, dt: 0.016 }, aft)
+    // AUTO THROT is ten seconds of light when it lets go other than by its switch.
+    // Flown on the real controls, so the two cannot disagree about the name.
+    const c = new PilotControls()
+    c.reset({ dirty: true })
+    c.throttle = 0.55
+    const mem2 = { ...newMemory(), blink: true }
+    const thr = (dt = 0.016, seen = true) => {
+      for (let left = dt; left > 0; left -= 0.1) c.update(Math.min(left, 0.1))
+      if (seen) readLive(live, { state, systems: c.snapshot, dt: 0.016 }, mem2)
       return live[ID.L_ATHR]
     }
-    go({}, { apcEngaged: true, gearNorm: 1 })
-    truthy(go({ weightOnWheels: true }, { apcEngaged: false, gearNorm: 1 }) === 1, 'and at touchdown, when the wheels let it go')
-    truthy(go({}, { apcEngaged: false, gearNorm: 1 }) === 0, 'and flying the pass again puts it out')
-    go({}, { apcEngaged: true, gearNorm: 1 })
-    truthy(go({}, { apcEngaged: false, gearDown: false, gearNorm: 0 }) === 0, 'as going back to the initial with it engaged does not light it')
+    const force = () => {
+      c.hold('throttleUp', true)
+      const v = thr()
+      c.hold('throttleUp', false)
+      return v
+    }
+    let shown = thr()
+    c.press('autoThrottle')
+    shown += thr()
+    truthy(c.apcEngaged, 'the auto throttle is in')
+    c.press('autoThrottle')
+    shown += thr()
+    truthy(shown === 0, 'AUTO THROT is dark while it is in, and when you switch it off')
+    c.press('autoThrottle')
+    truthy(force() === 1 && thr(9.5) === 1 && thr(1) === 0, 'forced off by the levers, it lights for ten seconds')
+    c.press('autoThrottle')
+    thr()
+    truthy(force() === 1, 'and again the next time')
+    c.reset({ dirty: true })
+    truthy(thr() === 0, 'and starting the pass over puts it out')
+    c.throttle = 0.55
+    c.press('autoThrottle')
+    c.press('gearUp')
+    truthy(thr() === 1, 'raising the wheels lights it too')
+    c.press('gearDown')
+    c.press('autoThrottle')
+    c.press('gearUp')
+    thr(15, false)
+    truthy(thr() === 0, 'and it does not wait for you to come back from an outside view')
   }
   v = read({ gearNorm: 0.5 }, {})
   truthy(v('GEAR_N') === 1 && v('L_GEAR') === 1, 'wheels in transit show the barber pole and light the handle')
@@ -431,7 +455,7 @@ console.log('\n--- the airspeed dial can be read ---')
   const from = printed.findIndex((t) => t.s === 'KNOTS')
   const to = printed.findIndex((t, i) => i > from && t.s === 'M')
   const dial = printed.slice(from - 4, to).filter((t) => /^\d+$/.test(t.s))
-  const ring = printed.findIndex((t) => t.s === '.3')
+  const ring = printed.findIndex((t) => t.s === `.${IAS_DIAL.machFigures[0] * 10}`)
   const mach = printed.slice(ring, ring + IAS_DIAL.machFigures.length)
   const deg = (t) => ((Math.atan2(t.x, t.y) * 180) / Math.PI + 360) % 360
   const rad = (t) => Math.hypot(t.x, t.y)
@@ -501,6 +525,15 @@ console.log('\n--- the airspeed dial can be read ---')
 
   let slip = 0
   for (const t of mach) if (+t.s <= 0.6) slip = Math.max(slip, Math.abs(off(at(+t.s * 661.47).ias, deg(t) + at(+t.s * 661.47).ring)))
+  // At sea level the ring stands as far round as it goes. Its figures lie on their
+  // sides, so it is their height that comes at the word beside them.
+  const name = printed[from]
+  const height = (t) => (Math.atan2(t.mm / 2, rad(t)) * 180) / Math.PI
+  const clear = Math.min(...mach.map((t) => off(deg(name), deg(t))).map((d, i) => (d > 0 ? d - height(mach[i]) : 360)))
+  const reach = (Math.atan2((name.mm * 3.1) / 2, rad(name)) * 180) / Math.PI
+  truthy(clear - reach > 2, `the Mach figures stop ${(clear - reach).toFixed(1)} degrees short of KNOTS`)
+  // Past 1.2 they are out of sight under the fixed rim until you climb.
+  truthy(mach.every((t) => +t.s > 1.2 || (deg(t) - height(t) > IAS_DIAL.edge[1] && deg(t) + height(t) < 360 + IAS_DIAL.edge[0])), 'and none of them is cut by either end of the fixed rim')
   truthy(mach.at(-1).s === '2.4' && slip < 0.1, 'and the same pointer is on the Mach number, off the ring')
 }
 
@@ -517,6 +550,11 @@ console.log('\n--- the panel reads right with the wheels on the deck, and too fa
   truthy(read({ aglFt: 308.1, weightOnWheels: false })('RALT') * (180 / Math.PI) === Math.fround((SCALE.ralt(300) * Math.PI) / 180) * (180 / Math.PI), 'three hundred feet under the wheels is on 300')
   truthy(read({ kcas: 230 })('L_REDUCE') === 1 && read({ kcas: 230 })('L_FLAP') === 1, 'REDUCE SPEED lights with the flaps out above 225 knots, with the FLAP caution')
   truthy(!read({ kcas: 220 })('L_REDUCE') && !read({ kcas: 350, flapNorm: 0 })('L_REDUCE'), 'and not below it, nor with them up')
+  truthy(read({})('L_LOWALT') === 1 && read({ aglFt: 158.1 })('L_LOWALT') === 1 && !read({ aglFt: 308.1 })('L_LOWALT'), 'the low altitude light is on under the bug, on the deck too')
+  // Wings coming forward from the run in: told 20, and not there yet.
+  const wings = read({ mach: 0.53, sweepDeg: 52 })
+  truthy(wings('SWEEP_CMD') > 0.99 && Math.abs(wings('SWEEP') - 16 / 48) < 1e-6, 'the sweep pointer and the command bar are at 20 while the wings are still at 52')
+  truthy(Math.abs(read({ mach: 1, sweepDeg: 20 })('SWEEP_CMD') - 18 / 48) < 1e-6, 'and go aft with Mach, ahead of the wings')
   const spl = (s, y) => ['SPLR_LO', 'SPLR_LI', 'SPLR_RI', 'SPLR_RO'].map((k) => read(s, y)(k)).join('')
   truthy(spl({ flapNorm: 0 }) === '0000' && spl({}) === '2222', 'spoilers flush with the flaps up, drooped with them down')
   truthy(spl({}, { dlcArmed: true }) === '2112' && spl({ rollRateDegS: 20 }) === '2211', 'the inboards up for direct lift, and the right pair up to roll right')

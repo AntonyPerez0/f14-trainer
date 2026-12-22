@@ -51,6 +51,7 @@ function element() {
 globalThis.document = { createElement: element, body: element() }
 globalThis.window = { addEventListener() {}, removeEventListener() {}, innerWidth: 844, innerHeight: 390 }
 
+const { readFileSync } = await import('node:fs')
 const { TouchControls, TOUCH_BINDS, GRID_COLUMNS } = await import('../src/input/TouchControls.js')
 const { DcsKeymap, BINDS } = await import('../src/input/DcsKeymap.js')
 const { Carrier } = await import('../src/world/Carrier.js')
@@ -200,6 +201,26 @@ console.log('\n--- the gauges button ---')
   r.touch.glance.fire('pointerup')
   truthy(r.pressed.join() === 'glance', 'one tap is one glance')
   truthy(r.controls.press('glance') === null, 'which the aeroplane knows nothing about')
+}
+
+console.log('\n--- with nothing to press it is a label ---')
+{
+  const r = rig()
+  const idle = () => r.touch.primary.classList.contains('idle')
+  r.touch.update({ bindId: 'throttleUp', title: 'POWER', key: 'Page Up' }, false)
+  truthy(!idle() && !r.touch.primary.disabled, 'a step to do is a button')
+  r.touch.primary.fire('pointerdown')
+  r.touch.update({ bindId: null, title: 'CROSS CHECK', informational: true }, false)
+  truthy(idle() && r.touch.primary.classList.contains('down'), 'a check comes up with the thumb still on it')
+  truthy(!r.touch.primary.disabled && r.controls.isHeld('throttleUp'), 'and it keeps the lever until the thumb lifts')
+  r.touch.primary.fire('pointerup')
+  r.touch.update({ bindId: null, title: 'CROSS CHECK', informational: true }, false)
+  truthy(r.touch.primary.disabled && !r.controls.isHeld('throttleUp'), 'which is when it lets go')
+  // The stylesheet has the shape: small only when both of these are so, and a
+  // moment late, so a second tap does not land on the view behind.
+  const css = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
+  const rule = css.match(/#touchdo\.idle:not\(\.down\) \{[^}]*\}/)?.[0] ?? ''
+  truthy(/width: 196px/.test(rule) && /transition: width [\d.]+s 0\.6s/.test(rule), 'and only then does it shrink')
 }
 
 console.log('\n--- the drawer is a grid ---')

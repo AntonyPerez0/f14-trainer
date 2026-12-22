@@ -20,7 +20,11 @@
  * GPU. Angles are degrees, right and up; `[u, v]` pairs are tangents.
  */
 
+import { strokeWidth } from './strokeFont.js'
+
 const RAD = Math.PI / 180
+/** How wide a heading is, in heights. */
+const TWO_FIGURES = strokeWidth('23')
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi)
 
 /** The projector's field of view: a circle, this many degrees across. */
@@ -113,8 +117,11 @@ export const LDG = {
   vector: { r: 0.32, wing: 0.95, tail: 0.75 },
 }
 
-/** Degrees of the seven heading marks: every five, nearest the nose first out. */
-export function headingMarks(headingDeg) {
+/**
+ * Degrees of the seven heading marks: every five, nearest the nose first out.
+ * `every` is how many degrees apart the figures are: see `fitting`.
+ */
+export function headingMarks(headingDeg, every = 10) {
   const { marks, stepDeg, perDeg } = LDG.heading
   const near = Math.round(headingDeg / stepDeg) * stepDeg
   const half = (marks - 1) / 2
@@ -124,7 +131,7 @@ export function headingMarks(headingDeg) {
     const hdg = ((deg % 360) + 360) % 360
     // Only the figures that fit on the scale whole: past that they run into the
     // ones on the end of a pitch line.
-    return { deg: hdg, x, label: hdg % 10 === 0 && Math.abs(deg - headingDeg) < 12.5 ? String(hdg / 10) : null }
+    return { deg: hdg, x, label: hdg % every === 0 && Math.abs(deg - headingDeg) < 12.5 ? String(hdg / 10) : null }
   })
 }
 
@@ -225,6 +232,10 @@ export function fitting(ppd) {
   return {
     spread,
     digitPx,
+    // Figures on every ten degrees, as the aeroplane has them, for as long as
+    // there is a clear gap between one number and the next. On the smallest
+    // telephones there is not, and 23 24 25 is one long number.
+    headingEvery: 10 * H.perDeg * spread * ppd - TWO_FIGURES * digitPx > digitPx / 2 ? 10 : 20,
     // Where the heading figures go, in degrees on the glass: where they belong,
     // or a pixel and a half clear of the marks if they have had to grow.
     headingY: Math.max(H.labelY * spread, (H.y + 0.2) * spread + (digitPx / 2 + 1.5) / ppd),

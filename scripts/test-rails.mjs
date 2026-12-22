@@ -186,12 +186,22 @@ console.log('\n--- the groove ---')
   // general: abeam distance, bank angle and the point where the turn hands over
   // to the lineup capture are three knobs on one problem, and tuning them one
   // at a time finds a corner of the space rather than the answer.
-  // `scripts/sweep.mjs` flies all of it and finds 119 combinations in 960 that
+  // `scripts/sweep.mjs` flies all of it and finds 213 combinations in 960 that
   // satisfy every published limit at once. The cost is 500 ft of abeam
   // distance — see config/constants.js for why that is the cheapest of the four
   // errors on offer.
   within(run.rails.grooveTimeS, PATTERN.GROOVE_TIME_MIN_S, PATTERN.GROOVE_TIME_MAX_S,
     'groove time', ' s')
+
+  // "Wings level, centreline" is the first line of the groove card, so it has to
+  // be true when the card comes up and not half a mile later. It used to start a
+  // hundred feet left of the line, still turning.
+  const start = run.samples.find((s) => s.leg === 'GROOVE')
+  truthy(Math.abs(start.deckY) < 25, `starts on the centreline (${start.deckY.toFixed(0)} ft)`)
+  truthy(Math.abs(start.bank) < 5, `with the wings level (${start.bank.toFixed(1)} deg)`)
+  truthy(Math.abs(start.grooveErr) < 3, `and the nose on the line (${start.grooveErr.toFixed(1)} deg)`)
+  const off = Math.max(...run.samples.filter((s) => s.leg === 'GROOVE').map((s) => Math.abs(s.deckY)))
+  truthy(off < 25, `and never leaves it (worst ${off.toFixed(0)} ft)`)
   within(run.grooveStartToTD ?? 0, 2000, 3600, 'wings level at', ' ft to touchdown')
 
   // Everything inside 100 ft of the touchdown point is excluded. The ball and

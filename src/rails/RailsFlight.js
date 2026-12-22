@@ -29,6 +29,21 @@ const G_FPS2 = 32.174
 const CAPTURE_LEAD_FT = 4200
 /** Bank commanded per degree of heading error. */
 const BANK_PER_DEG = 1.35
+
+/**
+ * The same two for the groove, both tighter. There are sixteen seconds of it, and
+ * a capture gentle enough for the downwind takes longer than that to settle.
+ */
+const GROOVE_LEAD_FT = 1400
+const GROOVE_BANK_PER_DEG = 3
+
+/**
+ * The roll-out onto the centreline. The bank cannot come off in an instant, so
+ * the turn is judged from where the aeroplane will be in a second's time, and it
+ * is aimed a few feet short of the line for the drift that is left at the end.
+ */
+const ROLL_OUT_LAG_S = 1.0
+const ROLL_OUT_SHORT_FT = 5
 /** Stick rate. A Tomcat rolls a great deal faster than this; the pattern does not. */
 const ROLL_RATE_DEG_S = 32
 
@@ -627,10 +642,10 @@ export class RailsFlight {
         return -Math.abs(g.bankDeg)
       }
       // Past the handover point: fly the lineup, not the bank.
-      return this._centrelineBank(g.blendMaxBankDeg ?? 30)
+      return this._rollOutBank(g.blendMaxBankDeg ?? 30, g.easeOut ?? 1)
     }
 
-    if (g.mode === 'groove') return this._centrelineBank(22)
+    if (g.mode === 'groove') return this._grooveBank(22)
 
     const [ox, oy] = g.originFt ?? [0, 0]
     const lineHeadingDeg = wrapDeg360(this.carrier.headingDeg + (g.headingOffsetDeg ?? 0))
@@ -643,27 +658,56 @@ export class RailsFlight {
     return this._captureBank(crossTrackFt, lineHeadingDeg, CAPTURE_LEAD_FT, 30)
   }
 
-  /** Bank to capture the extended angled-deck centreline. */
-  _centrelineBank(maxBank) {
+  /** Hold the extended angled-deck centreline. */
+  _grooveBank(maxBank) {
     // Cross-track IS the lineup error: deck-frame Y, positive right of the
-    // centreline. Aim closer in than a normal track capture, because the
-    // groove is short and a lazy intercept arrives at the ramp still drifting.
-    //
-    // The lead distance is the single most consequential number in the whole
-    // approach turn, because it decides WHERE the turn rolls out — and where it
-    // rolls out is the groove length. Aim close and the turn cuts the corner,
-    // arriving lined up but only a third of a mile astern; aim far and it rolls
-    // out wide and long. It is worth stating per leg rather than as a magic
-    // constant buried in a ternary.
-    const lead =
-      this.leg.guidance?.captureLeadFt ??
-      (this.leg.guidance?.mode === 'turn' ? 6000 : 2600)
+    // centreline.
     return this._captureBank(
       this.nav.deck.y,
       this.carrier.grooveHeadingDeg(this.ktas),
-      lead,
+      GROOVE_LEAD_FT,
       maxBank,
+      GROOVE_BANK_PER_DEG,
     )
+  }
+
+  /**
+   * The bank that finishes the turn ON the centreline: wings level, on the groove
+   * heading and lined up, all at the same moment.
+   *
+   * This used to aim at a point ahead on the line, like any other track capture.
+   * That closes on a line without ever quite arriving, so the groove began a
+   * hundred feet left with the wings still coming level, while the card said
+   * "wings level, centreline".
+   *
+   * A turn at a steady rate has one answer: the sideways distance it covers
+   * between here and the groove heading has to be the distance there is to the
+   * line. Asked again on every step, it corrects itself.
+   *
+   * @param {number} maxBank
+   * @param {number} ease how much tighter than that steady turn to fly it. At 1
+   *        the bank is held to the end and taken off all at once. Above 1 it gets
+   *        ahead of the turn and the bank comes off gradually, which is how it is
+   *        flown, and it rolls out later. That makes it the groove length.
+   */
+  _rollOutBank(maxBank, ease) {
+    const vFps = Math.max(this.ktas * KT_TO_FPS, 1)
+    const line = this.carrier.grooveHeadingDeg(this.ktas)
+    // Sideways speed relative to the deck is nil on the groove heading, not on
+    // the deck heading: the line is moving too.
+    const crab = deltaDeg(line, this.carrier.deckHeadingDeg) * DEG
+    const swing = ((G_FPS2 * Math.tan(this.bankDeg * DEG)) / vFps) * ROLL_OUT_LAG_S
+    const now = deltaDeg(this.headingDeg, line) * DEG
+    const err = now + swing
+    const drift = vFps * (Math.sin(crab + now + swing / 2) - Math.sin(crab))
+    const y = this.nav.deck.y + drift * ROLL_OUT_LAG_S + ROLL_OUT_SHORT_FT
+
+    // As good as there. What is left is holding it, not turning onto it.
+    if (err * RAD < 1 || y > -1) return this._grooveBank(maxBank)
+
+    const across = Math.cos(crab) - Math.cos(crab + err) - Math.sin(crab) * err
+    const rate = (ease * vFps * across) / -y
+    return -Math.min(Math.atan((rate * vFps) / G_FPS2) * RAD, maxBank)
   }
 
   /**
@@ -671,11 +715,11 @@ export class RailsFlight {
    * line, sharper when we are not. Same law a flight director uses, and it
    * settles rather than chasing.
    */
-  _captureBank(crossTrackFt, lineHeadingDeg, leadFt, maxBank) {
+  _captureBank(crossTrackFt, lineHeadingDeg, leadFt, maxBank, bankPerDeg = BANK_PER_DEG) {
     const interceptDeg = clamp(Math.atan2(-crossTrackFt, leadFt) * RAD, -45, 45)
     const wantedHeading = lineHeadingDeg + interceptDeg
     const err = deltaDeg(wantedHeading, this.headingDeg)
-    return clamp(err * BANK_PER_DEG, -maxBank, maxBank)
+    return clamp(err * bankPerDeg, -maxBank, maxBank)
   }
 
   /* ------------------------------------------------------------------ */
@@ -795,6 +839,7 @@ export class RailsFlight {
     n.headingDeg = this.headingDeg
     n.groundspeedKts = this.state.groundspeedKts
     n.turnedDeg = this.turnedDeg
+    n.bankDeg = this.bankDeg
     n.grooveHeadingErrorDeg = deltaDeg(this.headingDeg, c.grooveHeadingDeg(this.ktas))
     n.altFt = this.altFt
 
@@ -946,6 +991,7 @@ function makeNav() {
     headingDeg: 0,
     groundspeedKts: 0,
     turnedDeg: 0,
+    bankDeg: 0,
     grooveHeadingErrorDeg: 0,
     altFt: 0,
     stoppedFor: 0,

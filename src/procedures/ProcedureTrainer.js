@@ -143,6 +143,7 @@ export class ProcedureTrainer {
    * @param {import('./PilotControls.js').PilotControls} controls
    */
   update(dt, rails, controls) {
+    this._controls = controls
     // Across the ramp with something still travelling — put the gear back down at
     // the last second and it lands you on the belly. The hold is about the
     // handle, so the jet finishes the job.
@@ -179,7 +180,8 @@ export class ProcedureTrainer {
       // downwind and the tick has to come off and the pattern has to ask again,
       // or it lands you wheels up with a full score — the one outcome this
       // whole trainer exists to prevent.
-      if (p.done && step.keep && legIndex <= KEEP_UNTIL && !step.satisfied(controls)) {
+      const undone = p.done && step.keep && legIndex <= KEEP_UNTIL && !step.satisfied(controls)
+      if (undone && !step.excused?.(controls, this.legId)) {
         p.done = false
         p.reopened = true
         // A groove start marks the downwind items as not yours to do. Undo one
@@ -313,11 +315,11 @@ export class ProcedureTrainer {
     return {
       legId,
       legLabel: rails.leg.subPhase ? rails.leg.subPhase(rails.nav) : rails.leg.label,
-      legBrief: rails.leg.brief,
+      legBrief: (!current && rails.leg.briefAfter) || rails.leg.brief,
       phaseIndex: phaseIndex >= 0 ? phaseIndex : PHASE_STRIP.length - 1,
       phases: PHASE_STRIP,
 
-      current: current ? this._describe(current) : null,
+      current: current ? this._describe(current, true) : null,
       next: next ? this._describe(next) : null,
       checklist,
 
@@ -351,7 +353,11 @@ export class ProcedureTrainer {
     return null
   }
 
-  _describe(step) {
+  _describe(own, asking = false) {
+    // A switch that will not take yet: ask for what it is waiting on, on the same
+    // line of the list. Otherwise the card names a key that only answers back.
+    const first = asking && this._controls && own.first?.(this._controls)
+    const step = first ? { ...own, ...first } : own
     return {
       id: step.id,
       title: step.title,

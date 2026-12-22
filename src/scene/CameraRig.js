@@ -120,9 +120,14 @@ export class CameraRig {
     if (this.view === view) return
     this.view = view
     // Coming back to the cockpit is coming back to looking out of it.
+    this.lookOut()
+    this.snap()
+  }
+
+  /** Head up, at once: for a cut, where there is nothing to turn it through. */
+  lookOut() {
     this.glancing = false
     this._glanceK = 0
-    this.snap()
   }
 
   /**

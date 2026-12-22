@@ -41,7 +41,7 @@ import { NM_TO_FT } from '../util/units.js'
  * These numbers are SOLVED, not chosen. `scripts/sweep.mjs` flies the whole
  * parameter space — abeam distance against bank angle against where the turn
  * hands over to the lineup capture — and checks each combination against all
- * six published limits at once. 141 of 1,440 satisfy every one of them; this is
+ * six published limits at once. 213 of 960 satisfy every one of them; this is
  * the pick, and the reasoning for the abeam distance in particular is in
  * config/constants.js because it is the number that had to give.
  *
@@ -122,16 +122,17 @@ export const LEGS = [
     // one bank angle all the way round rolls out wherever the arithmetic left
     // it.
     //
-    // The handover angle and the capture lead are what decide WHERE it rolls
-    // out, and where it rolls out is the groove length — aim close and the turn
-    // cuts the corner and hands you a third of a mile; aim wide and it rolls
-    // out long. Both were solved in the sweep along with the bank.
+    // It is flown to finish ON the centreline with the wings coming level. How
+    // gradually they do is `easeOut`, and that decides WHERE it rolls out, which
+    // is the groove length: hold the bank to the last moment and there are twenty
+    // seconds of groove, take it off too early and there are fourteen. Solved in
+    // the sweep along with the bank.
     guidance: {
       mode: 'turn',
       bankDeg: APPROACH_TURN_BANK_DEG,
       blendToCentrelineBelowDeg: 70,
       blendMaxBankDeg: 26,
-      captureLeadFt: 5000,
+      easeOut: 1.22,
     },
     altFt: null,
     // 600 at the abeam, 450-500 at the 90, and NOT on the glidepath yet — the
@@ -143,9 +144,11 @@ export const LEGS = [
     captureGlidepath: true,
     speedKtas: null,
     flapNorm: 1,
-    /** Rolled out: nose on the groove heading and near the centreline. */
+    /** Rolled out: what the groove card says is true before it is up. */
     done: (nav) =>
-      (Math.abs(nav.grooveHeadingErrorDeg) < 4 && Math.abs(nav.deck.y) < 450) ||
+      (Math.abs(nav.grooveHeadingErrorDeg) < 2.5 &&
+        Math.abs(nav.deck.y) < 25 &&
+        Math.abs(nav.bankDeg) < 4) ||
       nav.turnedDeg > 230,
     /** Split for the phase strip: the 90 is where 90 degrees of turn remain. */
     subPhase: (nav) => (Math.abs(nav.grooveHeadingErrorDeg) < 100 ? 'THE 90' : 'THE 180'),
@@ -155,6 +158,8 @@ export const LEGS = [
     id: 'GROOVE',
     label: 'THE GROOVE',
     brief: 'Wings level, centreline, on the ball. Call it.',
+    /** Once there is nothing left to do in it. */
+    briefAfter: 'Wings level, centreline, on the ball, all the way to the deck.',
     guidance: { mode: 'groove' },
     altFt: null,
     glideslope: true,

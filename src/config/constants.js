@@ -270,11 +270,11 @@ export const PATTERN = {
    * four numbers to hit one.
    *
    * `scripts/sweep.mjs` flies the whole parameter space rather than arguing
-   * about it. Of 960 combinations, 119 satisfy all six published limits, and
-   * every one of them is at 1.24 nm or wider. This is the pick: 1.28 nm with
+   * about it. Of 960 combinations, 213 satisfy all six published limits, and
+   * four in five of them are at 1.24 nm or wider. This is the pick: 1.28 nm with
    * 23.5 degrees of bank gives a 16.5 second groove, 496 ft at the 90, 353 ft
    * on a centred ball at three quarters of a mile, and the hook in the 3 wire
-   * 4 ft off the centreline.
+   * on the centreline.
    *
    * 1.28 is inside the general CV NATOPS abeam of 1.1 to 1.4 nm, and it misses
    * the F-14 chart's own figure by 500 ft — which is the one error in the list

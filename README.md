@@ -86,6 +86,9 @@ again, and the pattern will not go into the groove without it. A trainer that
 ticks GEAR DOWN once and then lands you wheels up with full marks has taught you
 that the gear does not matter.
 
+A switch that will not take yet is never what you are asked for. If the levers
+have to move first, that is what the card and the big button say.
+
 The ball is called in the groove. `\` anywhere earlier tells you so, and does
 not use up the call.
 
@@ -175,8 +178,9 @@ Two things fall out of doing it properly. **It moves when you look around**, so
 over your shoulder at the boat in the break the HUD is simply not there. **It
 scales when you zoom**, because angular size is angular size. On a phone the
 fixed scales are spread and the figures grown a little, or they would be five
-pixels tall; the pitch lines and the velocity vector are measurements and are
-left alone.
+pixels tall, and on the smallest the heading is numbered every 20° instead of
+every 10; the pitch lines and the velocity vector are measurements and are left
+alone.
 
 One thing is not the aeroplane's. The real display lets a pitch line run through
 the heading figures. At the size a window gives them that is a smear, so here a
@@ -190,8 +194,8 @@ light above each. The indexer follows the real table: doughnut alone from 14.5 t
 alone beyond. It needs the gear down, and it flashes until the hook is down too.
 WHEELS flashes with more than 10° of flap, the throttles under 85% and the wheels
 not down and locked. AUTO THROT is a warning that it has let go by itself, not a
-light that says it is on: ten seconds of it, which on a normal pass you see at
-touchdown. The lights on the nose gear show the LSO the same thing as the indexer,
+light that says it is on: ten seconds of it, and none when you switch it off
+yourself. Use the auto throttle and you see it on every pass, at touchdown. The lights on the nose gear show the LSO the same thing as the indexer,
 from the same rule.
 
 The ball repeater is a trainer aid, and lives at the edge of the screen. So are
@@ -211,31 +215,48 @@ nose, so this also puts the ship in the middle of the picture.
 **Nothing of the trainer's is in the middle.** In the cockpit the checklist, the
 card and the key list are one column down the left, exactly as wide as leaves the
 indexer clear. The glass, the indexer, the ship and the middle of the panel are
-yours. In a window under 860 px high there is no room for the key list as well, so
-it starts folded and `F1` opens it on top.
+yours. In a window under 1320 px high there is no room for the whole key list as
+well, so it starts folded and `F1` opens it on top.
 
 **`V` is a glance**, or `GAUGES` on a phone: head down to 24° and leaned in a
 little, with the ship still under the top edge all the way down the groove. The
 same again puts you back exactly where you were looking. The strip along the top
-goes out while you are down there, and on a short window the checklist does too,
-because the glass and the indexer are behind them. On a phone this is how you
-read the altimeter, because the big button is across the bottom of the picture.
+goes out while you are down there, the column draws in to stay clear of the
+indexer, which has moved outwards, and messages come up in the top left corner
+and not on the glass. On a phone or a narrow window the checklist goes out as
+well, and on the smallest phones the card. `R` and `C` bring your head up.
+
+On a phone the big button shrinks to a label when there is nothing to press, and
+stands clear of both altimeters: that is most of the way from the abeam to the
+wires. It is always in the same place when there is.
 
 **The airspeed dial is two scales on one pointer.** 80 to 200 knots, which is
 where the aeroplane lands, is printed round the rim. Above 200 the pointer goes on
 round over the turning Mach ring, and the knots are read in the window that moves
 with it: a 3 at the pointer is 300. Those figures are small, as they are in the
 aeroplane, so lean in with the wheel for them. The radar altimeter measures from
-the wheels and reads nothing on the deck.
+the wheels and reads nothing on the deck, where its low altitude light stays on.
+
+**The wing sweep tape shows what is asked for and what you have.** The pointer and
+the left bar are the program's command for this Mach number, the right bar is the
+wings. At the initial the command is already at 20 and the wings are on their way.
 
 THE JET still has the same numbers as text. Use it to check yourself, not instead.
 
-### Auto throttle lets go on the deck
+### Auto throttle and DLC let go
 
-The throttle mode switch is held in AUTO by a solenoid, and weight on the wheels
-releases it: the switch goes back to BOOST, AUTO THROT lights on the windscreen
-frame and THE JET says `OFF`. It cannot be engaged again on the deck. The step stays ticked, because you did use it, and
-full power at touchdown is the same with it or without.
+The throttle mode switch is held in AUTO by a solenoid. It takes with the gear
+down, the aeroplane in the air and the engines between 75 and 90% rpm; otherwise
+you are told which way the levers have to go. Weight on the wheels releases it,
+and so does raising the gear or moving the levers yourself: the switch goes back
+to BOOST, AUTO THROT
+lights on the windscreen frame and THE JET says `OFF`. The step stays ticked,
+because you did use it, and full power at touchdown is the same with it or
+without. The ball call says "auto" or "manual" for what it is at that moment.
+
+DLC drops out at military power and will not arm there or on the deck. Do that on
+the downwind and it is asked for again. Over the ramp it is not: power up before
+the wheels touch is the right habit, and the pass does not stop for it.
 
 ### Why parts of the aeroplane used to vanish
 
@@ -459,7 +480,7 @@ checks all of them.
 | Intercept glide slope ~3/4 mile, 360 feet, on-speed | 353 ft, centred ball, 15.0 units |
 | Groove 15 to 18 seconds | 16.5 s |
 | Call side number, Tomcat, ball, state, type approach | ✓, and the type follows the switch |
-| — | 3 wire, 4 ft off centreline |
+| — | on the centreline from the start of the groove to the 3 wire |
 
 Not implemented: the 15–17 second break interval (you are the only aeroplane
 in the pattern) and the bolter / wave-off branch (the rails always trap).
@@ -479,9 +500,15 @@ the 90 four hundred feet up. Three of the four numbers missed to hit one.
 So it is **solved rather than argued about**. `scripts/sweep.mjs` flies the
 whole parameter space — abeam against bank against where the turn hands over to
 the lineup capture — and checks every combination against all six published
-limits at once. 119 of 960 satisfy all of them, and every one is at 1.24 nm or
-wider. The pattern flies the pick: **1.28 nm commanded**, which the aeroplane
-reaches at 1.16 nm because it is still closing on the line out of the break.
+limits at once. 213 of 960 satisfy all of them, and four out of five of those are
+at 1.24 nm or wider. The pattern flies the pick: **1.28 nm commanded**, which the
+aeroplane reaches at 1.16 nm because it is still closing on the line out of the
+break.
+
+The last 70° of the turn are flown to finish *on* the centreline: the bank is the
+one that closes the distance to the line in the heading that is left, and it comes
+off gradually. So "wings level, centreline" is true when the groove card says it,
+within a few feet, and stays true to the wires.
 
 The one number that gives is the abeam distance, and it is the right one to
 give: 500 ft on a distance judged by eye off a wingtip is the only error in the

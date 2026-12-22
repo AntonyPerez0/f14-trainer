@@ -1,3 +1,5 @@
+import { MIL_THROTTLE, apcWants } from './PilotControls.js'
+
 /**
  * The CASE 1 procedure, from NAVAIR 01-F14AAP-1 figure 8-3.
  *
@@ -33,6 +35,9 @@
  *   hold      the pattern will not leave the leg until this is done
  *   keep      has to STAY done until the wires: undo it and it is asked for again
  *   stay      a check that stays on the card for the whole leg, not a few seconds
+ *   first     what the levers have to do before the switch will take, if anything;
+ *             the card asks for that in the step's place until it is true
+ *   excused   undone, but not to be asked for again just now
  *   optional  the chart says "if desired" — offered, never enforced
  *   cue       what to do, said the way an instructor would say it
  *   why       one line on why it matters
@@ -153,6 +158,16 @@ export const STEPS = [
     cue: 'Direct lift control armed. The spoilers come alive on the thumbwheel.',
     why: 'DLC moves the aeroplane up and down without changing attitude or power. It is why a Tomcat flies the ball with a thumb rather than a throttle, and it is the single most F-14 thing on this list.',
     satisfied: (c) => c.dlcArmed,
+    first: (c) =>
+      c.throttle >= MIL_THROTTLE && {
+        title: 'POWER BACK FOR DLC',
+        key: 'throttleDown',
+        keyHint: 'hold until the lever is around two thirds',
+        cue: 'DLC drops out at military power and will not arm there. Bring the levers back, then select it again.',
+      },
+    // Pushed to the stop over the ramp, ahead of the wheels: that is the habit
+    // this is here to teach, not something to stop the pass and ask about.
+    excused: (c, legId) => legId === 'GROOVE' && c.throttle >= MIL_THROTTLE,
   },
   {
     id: 'dw-power',
@@ -171,9 +186,20 @@ export const STEPS = [
     title: 'AUTO THROTTLE — IF DESIRED',
     key: 'autoThrottle',
     optional: true,
-    cue: 'Approach power compensator, if you want it. The chart says "if desired" and means it.',
+    cue: 'Approach power compensator, if you want it. It goes in between 75 and 90 percent rpm, and lets go if you move the levers.',
     why: 'The APC holds angle of attack, not airspeed, which is the right thing to hold on an approach. Engaging it changes your ball call: the type of approach is part of the call.',
     satisfied: (c) => c.apcEngaged,
+    first: (c) => {
+      const wants = apcWants(c.throttle)
+      return (
+        !!wants && {
+          title: wants > 0 ? 'POWER UP FOR AUTO THROTTLE' : 'POWER BACK FOR AUTO THROTTLE',
+          key: wants > 0 ? 'throttleUp' : 'throttleDown',
+          keyHint: 'hold until the lever is around two thirds',
+          cue: 'If you want the auto throttle, the engines have to be between 75 and 90 percent rpm before the switch will stay in.',
+        }
+      )
+    },
   },
   {
     id: 'dw-checklist',

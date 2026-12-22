@@ -277,8 +277,8 @@ function glareshield(B) {
     }),
   )
   B.with(S.black, () => B.move(0, 0.8, -8.29, () => B.box(0.62, 0.1, 0.02, 0.002)))
-  // The lip is padded and sewn: a leather roll over the metal, stitched along
-  // its top edge and piped where it meets the panel.
+  // The lip is padded and sewn: a leather roll over the metal, stitched just on
+  // the pilot's side of its crown and piped where it meets the panel.
   const edge = (dy, dz, r, st, n = 40) => {
     const pts = []
     for (let i = 0; i <= n; i++) {
@@ -287,15 +287,19 @@ function glareshield(B) {
     }
     B.with(st, () => B.sweep(pts, round(r, 8), { up: [0, 0, 1] }))
   }
-  edge(-0.0125, -0.0055, 0.0112, { c: [0.018, 0.018, 0.019], rough: 0.66, metal: 0, kind: KIND.LEATHER })
+  const roll = { y: -0.0125, z: -0.0055, r: 0.0112 }
+  edge(roll.y, roll.z, roll.r, { c: [0.018, 0.018, 0.019], rough: 0.66, metal: 0, kind: KIND.LEATHER })
   edge(-0.0245, -0.013, 0.0035, S.rubber)
   B.with(S.thread, () => {
     for (let i = 0; i < 118; i++) {
       const x = lerp(-X + 0.004, X - 0.004, (i + 0.5) / 118)
       const y = lipY(x)
       const slope = Math.atan2(lipY(x + 0.004) - lipY(x - 0.004), 0.008)
-      B.move(x, y - 0.0006, LIP_Z - 0.0165, () =>
-        B.turn('z', (slope * 180) / Math.PI, () => B.turn('x', -80, () => B.poly([[-0.0022, -0.0007, 0.0004], [0.0022, -0.0007, 0.0004], [0.0022, 0.0007, 0.0004], [-0.0022, 0.0007, 0.0004]], [0, 0, 1]))),
+      // From the middle of the roll out to the flat of it that faces up and back.
+      // Any further forward and there is sky behind the thread and no leather.
+      const out = roll.r * Math.cos(Math.PI / 8) + 0.0003
+      B.move(x, y + roll.y, LIP_Z + roll.z, () =>
+        B.turn('z', (slope * 180) / Math.PI, () => B.turn('x', -67.5, () => B.poly([[-0.0022, -0.0007, out], [0.0022, -0.0007, out], [0.0022, 0.0007, out], [-0.0022, 0.0007, out]], [0, 0, 1]))),
       )
     }
   })
